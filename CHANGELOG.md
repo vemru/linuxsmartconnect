@@ -8,6 +8,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The
 
 ## [Unreleased]
 
+### Fixed
+
+- Verify the downloaded AppImage against the published SHA-256 digest before installing. AppImage
+  setup also installs the send/share helpers and the share launcher.
+
 ## [0.4.0] - 2026-11-27
 
 ### Added

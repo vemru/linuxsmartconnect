@@ -1,82 +1,38 @@
 #!/usr/bin/env bash
-# Web installer for Smart Connect on Linux:
-# curl -fsSL https://vemru.github.io/linuxsmartconnect/install.sh | bash
-#
-# Detects distribution (Arch, Fedora, Debian/Ubuntu, openSUSE, Void, Nix),
-# downloads the latest release from GitHub Releases, verifies SHA-256 checksums,
-# and installs AppImage, system package, or builds workspace.
+# Install the latest stable Smart Connect AppImage and verify its release digest.
 set -euo pipefail
 
-REPO="vemru/linuxsmartconnect"
-BIN_DIR="${PREFIX:-$HOME/.local}/bin"
+repo=vemru/linuxsmartconnect
+prefix=${PREFIX:-$HOME/.local}
+die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
-say()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
-ok()   { printf '\033[1;32m[ok]\033[0m %s\n' "$*"; }
-warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*"; }
-die()  { printf '\033[1;31m[x]\033[0m %s\n' "$*" >&2; exit 1; }
+[[ $(uname -sm) == "Linux x86_64" ]] || die "The release installer requires Linux x86-64."
+[[ $prefix == /* ]] || die "PREFIX must be an absolute directory."
+for tool in curl jq sha256sum; do
+  command -v "$tool" >/dev/null || die "$tool is required."
+done
 
-# Detect OS and distribution
-detect_distro() {
-  if [ -f /etc/os-release ]; then
-    . /etc/os-release
-    DISTRO="${ID:-linux}"
-    DISTRO_LIKE="${ID_LIKE:-}"
-  elif command -v nix-env >/dev/null 2>&1; then
-    DISTRO="nix"
-  else
-    DISTRO="unknown"
-  fi
-  say "Detected distribution: $DISTRO ${DISTRO_LIKE:+(like $DISTRO_LIKE)}"
-}
+metadata=$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest") ||
+  die "Could not fetch release metadata. See docs/installation.md for other installation methods."
+tag=$(jq -er '.tag_name | strings' <<< "$metadata") || die "Missing release tag."
+[[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
+  die "The latest release tag is not a stable version."
 
-# Fetch latest release tag and download files with SHA-256 verification
-install_release() {
-  local api_url="https://api.github.com/repos/$REPO/releases/latest"
-  say "Querying latest release from $REPO..."
-  local release_json
-  release_json="$(curl -fsSL -H "Accept: application/vnd.github.v3+json" "$api_url" || true)"
+asset="Smart_Connect-${tag#v}-anylinux-x86_64.AppImage"
+release_url="https://github.com/$repo/releases/download/$tag"
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
 
-  if [ -z "$release_json" ]; then
-    warn "Could not fetch GitHub release metadata; falling back to local source build if present."
-    if [ -f "packaging/install.sh" ]; then
-      exec ./packaging/install.sh "$@"
-    else
-      die "Cannot download release and not in source checkout."
-    fi
-  fi
+curl -fsSL -o "$tmp/SHA256SUMS" "$release_url/SHA256SUMS" ||
+  die "SHA256SUMS is unavailable for $tag. Download the release manually."
+digest=$(awk -v asset="$asset" '
+  $2 == asset { count++; digest = $1 }
+  END { if (count != 1) exit 1; print digest }
+' "$tmp/SHA256SUMS") || die "Expected exactly one SHA-256 entry for $asset."
+[[ $digest =~ ^[[:xdigit:]]{64}$ ]] || die "Invalid SHA-256 digest for $asset."
 
-  local tag
-  tag="$(printf '%s' "$release_json" | grep -m1 '"tag_name":' | cut -d'"' -f4)"
-  [ -n "$tag" ] || die "Could not determine latest release tag"
-  say "Latest release is $tag"
-
-  local tmp
-  tmp="$(mktemp -d)"
-  trap 'rm -rf "$tmp"' EXIT
-
-  local appimage_url="https://github.com/$REPO/releases/download/$tag/SmartConnect-x86_64.AppImage"
-  local sha_url="https://github.com/$REPO/releases/download/$tag/SHA256SUMS"
-
-  say "Downloading release files..."
-  curl -fsSL -o "$tmp/SmartConnect.AppImage" "$appimage_url" || die "Failed to download AppImage"
-  curl -fsSL -o "$tmp/SHA256SUMS" "$sha_url" || warn "SHA256SUMS not published for $tag; skipping hash check"
-
-  if [ -f "$tmp/SHA256SUMS" ]; then
-    say "Verifying SHA-256 checksum..."
-    (cd "$tmp" && sha256sum --check --ignore-missing SHA256SUMS) || die "SHA-256 checksum mismatch! Aborting."
-    ok "SHA-256 checksum verified successfully."
-  fi
-
-  mkdir -p "$BIN_DIR"
-  install -m755 "$tmp/SmartConnect.AppImage" "$BIN_DIR/smartconnect-gui"
-  chmod +x "$BIN_DIR/smartconnect-gui"
-
-  # Run AppImage setup to install desktop entries and icons
-  say "Running initial setup..."
-  "$BIN_DIR/smartconnect-gui" --background || true
-
-  ok "Installed Smart Connect $tag to $BIN_DIR/smartconnect-gui"
-}
-
-detect_distro
-install_release "$@"
+curl -fsSL -o "$tmp/$asset" "$release_url/$asset" || die "Could not download $asset."
+(cd "$tmp" && printf '%s  %s\n' "$digest" "$asset" | sha256sum --check --strict) ||
+  die "SHA-256 verification failed for $asset."
+chmod +x "$tmp/$asset"
+PREFIX="$prefix" APPIMAGE_EXTRACT_AND_RUN=1 "$tmp/$asset" --install "$@"

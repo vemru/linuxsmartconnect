@@ -59,6 +59,12 @@ Building it yourself: `packaging/appimage/make-appimage.sh` (needs Docker or Pod
 minutes the first time) writes `dist/Smart_Connect-<version>-anylinux-x86_64.AppImage` and its
 `.zsync` file.
 
+For the command-line installer, install `curl`, `jq` and `sha256sum`, then run
+`bash packaging/web-install.sh` from a checkout. It downloads the latest stable AppImage,
+requires its matching entry in `SHA256SUMS` and runs the verified AppImage's installer.
+Use the manual download above for older releases without a checksum manifest.
+Set `PREFIX` to choose where the installer puts executable links.
+
 ## What you need
 
 | | |

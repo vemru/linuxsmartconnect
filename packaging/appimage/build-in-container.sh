@@ -36,7 +36,7 @@ rustup update stable >/dev/null 2>&1 || :
 echo "==> Building the workspace"
 rm -rf /build && mkdir -p /build
 # Copy the checkout without build output or personal settings (the live Noctalia settings).
-(cd /src && tar --exclude=./target --exclude='*/target' --exclude=./.git \
+(cd /src && tar --exclude=./target --exclude=./dist --exclude=./.notes --exclude='*/target' --exclude=./.git \
 	--exclude=./noctalia-plugin/smart-connect/settings.json -cf - .) | tar -xf - -C /build
 cd /build
 cargo build --release --workspace --locked
@@ -65,7 +65,8 @@ chmod +x /tools/quick-sharun
 
 rm -rf /appimage && mkdir -p /appimage && cd /appimage
 export APPDIR=/appimage/AppDir OUTPATH=/out
-mkdir -p "$APPDIR"
+mkdir -p "$APPDIR/bin"
+install -m755 /build/packaging/smartconnect-share /build/packaging/smartconnect-send "$APPDIR/bin/"
 cp /src/packaging/appimage/AppRun.sh "$APPDIR"/AppRun.sh
 chmod +x "$APPDIR"/AppRun.sh
 
@@ -73,7 +74,8 @@ chmod +x "$APPDIR"/AppRun.sh
 share="$APPDIR/share/smartconnect-linux"
 mkdir -p "$share"
 cp /build/packaging/dev.smartconnect.Linux.desktop /build/packaging/dev.smartconnect.Linux.svg \
-	/build/packaging/dev.smartconnect.Display.desktop /build/packaging/systemd/smartconnectd.service "$share"/
+	/build/packaging/dev.smartconnect.Display.desktop /build/packaging/dev.smartconnect.Share.desktop \
+	/build/packaging/systemd/smartconnectd.service "$share"/
 cp -a /build/noctalia-plugin/smart-connect "$share"/noctalia-plugin
 rm -f "$share"/noctalia-plugin/settings.json
 
