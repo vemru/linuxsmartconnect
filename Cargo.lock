@@ -2975,7 +2975,7 @@ dependencies = [
  "futures-util",
  "hex",
  "libc",
- "miniz_oxide 0.8.9",
+ "miniz_oxide 0.9.1",
  "rand 0.8.8",
  "rcgen",
  "serde",
