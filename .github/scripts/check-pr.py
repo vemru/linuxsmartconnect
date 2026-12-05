@@ -75,13 +75,15 @@ def event_changes(event):
 def main():
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     selection = "full"
+    notes_ok = True
     if os.environ["GITHUB_EVENT_NAME"] != "workflow_dispatch":
         try:
             base, head, paths = event_changes(event)
         except subprocess.CalledProcessError:
             print("Change history unavailable. Selecting full CI.")
             if event.get("pull_request"):
-                raise SystemExit("PR history is required to verify the changelog.")
+                print("PR history is required to verify the changelog.")
+                notes_ok = False
         else:
             selection = route(paths)
             pr = event.get("pull_request")
@@ -89,9 +91,11 @@ def main():
                 before = git("show", f"{base}:CHANGELOG.md").decode()
                 after = git("show", f"{head}:CHANGELOG.md").decode()
                 if not notes_added(before, after) and not release_prepared(before, after):
-                    raise SystemExit("Add the user-visible change under ## [Unreleased] in CHANGELOG.md.")
+                    print("Add the user-visible change under ## [Unreleased] in CHANGELOG.md.")
+                    notes_ok = False
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         print(f"route={selection}", file=output)
+        print(f"notes-ok={str(notes_ok).lower()}", file=output)
     print(f"Selected {selection} CI.")
 
 

@@ -1,8 +1,6 @@
 """Validate comment requests independently of GitHub's job permissions."""
 import os
-from pathlib import Path
 import re
-import sys
 
 
 COMMAND = re.compile(r"\A/(?:opencode|oc)(?:\s+([\s\S]*))?\Z")
@@ -18,8 +16,4 @@ def request(owner, author, actor, attempt, enabled, body):
 if __name__ == "__main__":
     result = request(*(os.environ.get(name, "") for name in
                        ("OWNER", "AUTHOR", "ACTOR", "ATTEMPT", "ENABLED", "BODY")))
-    if result is None:
-        print("requested=false")
-    else:
-        Path(sys.argv[1]).write_text(result[:4000])
-        print("requested=true")
+    print(f"requested={str(result is not None).lower()}")

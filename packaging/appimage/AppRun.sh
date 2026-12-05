@@ -91,7 +91,7 @@ install_app() {
 
 	say "Installing the systemd user unit"
 	mkdir -p "$unit_dir"
-	sed -e "s|%h/\.local/bin/smartconnectd|$opt_dir/bin/smartconnectd|g" \
+	sed 's|%h/\.local/bin/smartconnectd|"%h/.local/opt/smartconnect-linux/bin/smartconnectd"|' \
 		"$share/smartconnectd.service" > "$unit_dir/smartconnectd.service"
 
 	if [ -d "$config_home/noctalia" ]; then

@@ -21,6 +21,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       route: ${{ steps.policy.outputs.route }}
+      notes-ok: ${{ steps.policy.outputs.notes-ok }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -60,6 +61,9 @@ jobs:
 
   secret-scan:
     name: Secret Scanning (Gitleaks)
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
@@ -71,7 +75,9 @@ jobs:
       - name: Run Gitleaks
         uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7  # v2.3.9
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITLEAKS_ENABLE_COMMENTS: 'false'
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: 'false'
 
   install-smoke-test:
     needs: changes
@@ -137,6 +143,7 @@ jobs:
       - name: Require successful checks for the selected route
         env:
           ROUTE: ${{ needs.changes.outputs.route }}
+          NOTES_OK: ${{ needs.changes.outputs.notes-ok }}
           CHANGES: ${{ needs.changes.result }}
           DOCS: ${{ needs.docs.result }}
           SECRETS: ${{ needs.secret-scan.result }}
@@ -145,6 +152,10 @@ jobs:
           INSTALL: ${{ needs.install-smoke-test.result }}
         run: |
           test "$CHANGES" = success && test "$DOCS" = success && test "$SECRETS" = success || exit 1
+          if [[ "$NOTES_OK" != true ]]; then
+            echo "::error::Changelog verification failed. See the changes job."
+            exit 1
+          fi
           case "$ROUTE" in
             docs) expected=skipped ;;
             full) expected=success ;;
