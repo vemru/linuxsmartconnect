@@ -102,3 +102,15 @@ Please do not open public issues for security vulnerabilities. Consult [SECURITY
 ## License
 
 By contributing to `smartconnect-linux`, you agree that your contributions will be dual-licensed under the terms of both the **MIT License** ([LICENSE-MIT](LICENSE-MIT)) and the **Apache License, Version 2.0** ([LICENSE-APACHE](LICENSE-APACHE)).
+
+## Release and optional issue review
+
+See [Releasing](docs/releasing.md) for the AppImage workflow and rehearsal.
+
+The repository owner can opt in to OpenCode reviews by setting Actions variable
+`OPENCODE_MODEL` to a `provider/model`, storing its provider key in Actions secret
+`OPENCODE_PROVIDER_API_KEY`, and setting Actions variable `OPENCODE_ENABLED` to
+`true`. Use a provider account with a spending limit. Start a new comment with
+`/oc` or `/opencode`. The workflow reads issue or PR context as text and posts
+a review. Fork code is never checked out or executed. Each accepted request can
+consume model quota. Reruns require a new owner comment.
