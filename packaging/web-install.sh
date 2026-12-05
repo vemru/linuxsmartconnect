@@ -8,7 +8,6 @@
 set -euo pipefail
 
 REPO="vemru/linuxsmartconnect"
-INSTALL_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/smartconnect-linux"
 BIN_DIR="${PREFIX:-$HOME/.local}/bin"
 
 say()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }

@@ -49,7 +49,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 2. **Pull Requests:**
    - Submit your pull request targeting the `master` branch.
    - Fill out all sections of `.github/PULL_REQUEST_TEMPLATE.md`.
-   - Ensure the automated CI workflow passes (formatting, clippy, unit tests, cargo-deny, and install smoke tests).
+   - Wait for `ci-ok`. Documentation-only changes check local links and secrets.
+     Code and packaging changes also run the Rust and installer checks.
+   - Add a bullet under `## [Unreleased]` in `CHANGELOG.md` for user-visible changes.
 
 ---
 

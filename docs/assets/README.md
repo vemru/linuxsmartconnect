@@ -6,10 +6,10 @@ This directory contains interface preview screenshots used across project docume
 
 | File | Size (Raw) | Referenced In | Content Description |
 | :--- | :--- | :--- | :--- |
-| `main-page.png` | ~5.6 MB | [README.md](../../README.md#L27) | Main overview: device status, battery level, mirror and webcam controls |
-| `apps-page.png` | ~5.6 MB | [README.md](../../README.md#L27) | App streaming page: list of Android applications launchable on Linux |
-| `display-page.png` | ~5.6 MB | [README.md](../../README.md#L30) | Cross Control & display streaming: edge traversal, mirror, extend monitor |
-| `files-page.png` | ~5.8 MB | [README.md](../../README.md#L30) | Wireless storage: phone storage mount, PC folder share, status toggles |
+| `main-page.png` | ~5.6 MB | [README.md](../../README.md#camera_flash-interface-preview) | Main overview: device status, battery level, mirror and webcam controls |
+| `apps-page.png` | ~5.6 MB | [README.md](../../README.md#camera_flash-interface-preview) | App streaming page: list of Android applications launchable on Linux |
+| `display-page.png` | ~5.6 MB | [README.md](../../README.md#camera_flash-interface-preview) | Cross Control & display streaming: edge traversal, mirror, extend monitor |
+| `files-page.png` | ~5.8 MB | [README.md](../../README.md#camera_flash-interface-preview) | Wireless storage: phone storage mount, PC folder share, status toggles |
 
 ---
 

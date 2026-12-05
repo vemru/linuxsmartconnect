@@ -82,15 +82,17 @@ hint_cmd gst-inspect-1.0 "mirroring, app streaming, phone display and webcam nee
 hint_cmd qs "no quick-reply window (Noctalia ships its own Quickshell)" "quickshell"
 hint_cmd fusermount3 "no browsing of the phone's files" "fuse3"
 if command -v systemctl >/dev/null 2>&1; then
+  # shellcheck disable=SC2015  # warn on an inactive service
   systemctl is-active --quiet avahi-daemon 2>/dev/null && ok "avahi-daemon running" \
     || warn "avahi-daemon not running: sudo systemctl enable --now avahi-daemon"
+  # shellcheck disable=SC2015  # warn on an inactive service
   systemctl is-active --quiet bluetooth 2>/dev/null && ok "bluetooth running" \
     || warn "bluetooth not running (only the Bluetooth wake needs it): sudo systemctl enable --now bluetooth"
 fi
 
 # ---- build ----
 if [ "$BUILD" = 1 ]; then
-  command -v "$CARGO" >/dev/null 2>&1 || die "cargo not found: install Rust 1.88 or newer (rustup, or your distribution's rust package)"
+  command -v "$CARGO" >/dev/null 2>&1 || die "cargo not found: install current stable Rust (rustup, or your distribution's rust package)"
   # The build needs these libraries' development files; say which package is missing before cargo
   # stops halfway with a pkg-config error.
   if command -v pkg-config >/dev/null 2>&1; then

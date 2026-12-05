@@ -117,7 +117,12 @@ if [ -e /dev/video10 ]; then
     echo "  2. In Google Meet or any browser/app, select 'Phone Camera' as your camera."
 else
     # Check if another video node was assigned
-    VIRT_DEV=$(ls -d /sys/devices/virtual/video4linux/video* 2>/dev/null | head -n 1 || true)
+    VIRT_DEV=""
+    for node in /sys/devices/virtual/video4linux/video*; do
+        [ -e "$node" ] || continue
+        VIRT_DEV=$node
+        break
+    done
     if [ -n "$VIRT_DEV" ]; then
         DEV_NAME=$(basename "$VIRT_DEV")
         ok "Virtual camera device /dev/$DEV_NAME is ready!"

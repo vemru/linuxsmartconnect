@@ -183,6 +183,7 @@ if [ "$count" -gt 0 ]; then
 fi
 
 # Display user feedback
+# shellcheck disable=SC2088  # show a literal tilde in notifications
 share_name="~/$(basename "$REAL_SHARE_DIR")"
 if [ "$count" -gt 0 ]; then
   if [ "$IS_CONNECTED" -eq 1 ]; then

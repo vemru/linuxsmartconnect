@@ -1,6 +1,6 @@
 # TODO / backlog
 
-Known limitations and planned work. See [README.md](README.md#known-issues) for user-facing notes
+Known limitations and planned work. See [README.md](README.md#troubleshooting--diagnostics) for user-facing notes
 and [docs/](docs/) for details.
 
 ## Bugs / limitations

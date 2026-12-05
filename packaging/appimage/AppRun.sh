@@ -161,9 +161,11 @@ case "$1" in
 esac
 
 if [ -f "$APPDIR"/AppRun.lib ]; then
+	# shellcheck source=/dev/null
 	. "$APPDIR"/AppRun.lib
 	for hook in "$APPDIR"/bin/*.hook; do
 		[ -e "$hook" ] || continue
+		# shellcheck source=/dev/null
 		. "$hook"
 	done
 fi

@@ -1,3 +1,4 @@
+# shellcheck disable=SC2034,SC2154  # makepkg supplies and reads these variables
 # Maintainer: the smartconnect-linux contributors
 #
 # Arch Linux package built from the checkout this file lives in (nothing is downloaded but the
@@ -40,20 +41,22 @@ _bins=(smartconnectd smartconnect-mirror smartconnect-crosscontrol smartconnect-
 _target() { printf '%s\n' "${CARGO_TARGET_DIR:-$srcdir/target}"; }
 
 prepare() {
-  cd "$_root"
+  cd "$_root" || return
   export RUSTUP_TOOLCHAIN=stable
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
-  cd "$_root"
-  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR="$(_target)"
+  cd "$_root" || return
+  CARGO_TARGET_DIR="$(_target)"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR
   cargo build --frozen --release --workspace
 }
 
 check() {
-  cd "$_root"
-  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR="$(_target)"
+  cd "$_root" || return
+  CARGO_TARGET_DIR="$(_target)"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR
   cargo test --frozen --release --workspace
 }
 
