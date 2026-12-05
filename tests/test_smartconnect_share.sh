@@ -24,6 +24,15 @@ cat <<JSON > "$FAKE_CONFIG_HOME/smartconnect-linux/gui.json"
 JSON
 
 export XDG_CONFIG_HOME="$FAKE_CONFIG_HOME"
+export XDG_RUNTIME_DIR="$TMP_DIR/run"
+export XDG_STATE_HOME="$TMP_DIR/state"
+export HOME="$TMP_DIR/home"
+mkdir -p "$XDG_RUNTIME_DIR" "$TMP_DIR/mock-bin" "$HOME"
+printf '#!/bin/sh\nexit 1\n' > "$TMP_DIR/mock-bin/pgrep"
+printf '#!/bin/sh\nexit 0\n' > "$TMP_DIR/mock-bin/notify-send"
+printf '#!/bin/sh\nexit 0\n' > "$TMP_DIR/mock-bin/smartconnect-files"
+chmod +x "$TMP_DIR/mock-bin/"*
+export PATH="$TMP_DIR/mock-bin:$PATH"
 
 echo "==> Test 1: --help option"
 "$SHARE_SCRIPT" --help | grep -q "Usage: smartconnect-share"
@@ -86,4 +95,41 @@ echo "uri file" > "$SRC_DIR/file_uri.txt"
 [ -f "$TEST_SHARE/file_uri.txt" ]
 echo "[PASS] file:// URI handled"
 
-echo "==> All 7 integration tests passed!"
+echo "==> Test 8: AppImage share launcher finds its bundled sibling"
+BUNDLE_BIN="$TMP_DIR/unpacked app/bin"
+SHIM_BIN="$TMP_DIR/custom prefix/bin"
+mkdir -p "$BUNDLE_BIN" "$SHIM_BIN"
+cp "$SHARE_SCRIPT" "$BUNDLE_BIN/smartconnect-share"
+ln -s "$BUNDLE_BIN/smartconnect-share" "$SHIM_BIN/smartconnect-share"
+cat > "$BUNDLE_BIN/smartconnect-files" <<'MOCK'
+#!/bin/sh
+[ "$1" = serve ] && [ "$2" = --sharedir ] && touch "$3/mock-files-server-started"
+MOCK
+chmod +x "$BUNDLE_BIN/smartconnect-files"
+echo "from the installed launcher" > "$SRC_DIR/installed.txt"
+"$SHIM_BIN/smartconnect-share" "$SRC_DIR/installed.txt"
+for attempt in {1..40}; do
+  [ -f "$TEST_SHARE/mock-files-server-started" ] && break
+  sleep .05
+done
+test -f "$TEST_SHARE/mock-files-server-started"
+cmp "$SRC_DIR/installed.txt" "$TEST_SHARE/installed.txt"
+echo "[PASS] AppImage share found the bundled files server"
+echo "==> Test 9: Source share launcher falls back to ~/.local/bin"
+fallback_bin="$TMP_DIR/fallback-path"
+mkdir -p "$fallback_bin" "$HOME/.local/bin"
+for tool in bash basename dirname id jq ln mkdir mktemp mv nohup realpath readlink touch; do
+  ln -s "$(command -v "$tool")" "$fallback_bin/$tool"
+done
+ln -s "$TMP_DIR/mock-bin/pgrep" "$fallback_bin/pgrep"
+cp "$BUNDLE_BIN/smartconnect-files" "$HOME/.local/bin/smartconnect-files"
+rm "$TEST_SHARE/mock-files-server-started"
+echo "from a source checkout" > "$SRC_DIR/fallback.txt"
+PATH="$fallback_bin" "$SHARE_SCRIPT" "$SRC_DIR/fallback.txt"
+for attempt in {1..40}; do
+  [ -f "$TEST_SHARE/mock-files-server-started" ] && break
+  sleep .05
+done
+test -f "$TEST_SHARE/mock-files-server-started"
+echo "[PASS] Source share found the local files server"
+echo "==> All 9 integration tests passed!"

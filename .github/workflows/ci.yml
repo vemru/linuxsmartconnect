@@ -2,88 +2,88 @@ name: CI
 
 on:
   push:
-    branches: [ "master" ]
+    branches: [master]
   pull_request:
-    branches: [ "master" ]
+    branches: [master]
+    types: [opened, synchronize, reopened, edited]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  check-and-test:
-    name: Check, Lint & Test
-    runs-on: ubuntu-latest
-    container:
-      image: archlinux:latest
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      route: ${{ steps.policy.outputs.route }}
+      notes-ok: ${{ steps.policy.outputs.notes-ok }}
     steps:
-      - name: Install system dependencies
-        run: |
-          pacman -Syu --noconfirm --needed \
-            git \
-            base-devel \
-            rust \
-            pkgconf \
-            dbus \
-            glib2 \
-            gtk4 \
-            libadwaita \
-            gstreamer \
-            gst-plugins-base \
-            gst-plugins-base-libs \
-            gst-plugins-good \
-            gst-plugins-bad \
-            gst-plugins-bad-libs \
-            gst-libav \
-            libnice \
-            wayland \
-            fuse3 \
-            cargo-deny
-
-      - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-
-      - name: Cargo Cache
-        uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+      - uses: actions/checkout@v6
         with:
-          path: |
-            ~/.cargo/bin/
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
+          fetch-depth: 0
+          persist-credentials: false
+      - id: policy
+        run: python3 .github/scripts/check-pr.py
 
-      - name: Check code formatting
-        run: cargo fmt --check
+  rust:
+    needs: changes
+    if: needs.changes.outputs.route == 'full'
+    uses: ./.github/workflows/rust-checks.yml
 
-      - name: Run clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+  docs:
+    needs: changes
+    uses: ./.github/workflows/docs.yml
+    with:
+      local-only: true
 
-      - name: Run tests
-        run: cargo test --workspace
-
-      - name: Check dependencies and licenses (cargo-deny)
-        run: cargo-deny check advisories licenses
+  packaging:
+    needs: changes
+    if: needs.changes.outputs.route == 'full'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check packaging scripts
+        run: |
+          shellcheck -x -P SCRIPTDIR packaging/*.sh packaging/appimage/*.sh packaging/smartconnect-{send,share}
+          shellcheck -s bash packaging/arch/{PKGBUILD,smartconnect-linux.install}
+      - run: bash tests/test_smartconnect_share.sh
+      - run: bash tests/test_web_install.sh
+      - run: python3 -m unittest discover -s tests -p 'test_*.py'
 
   secret-scan:
     name: Secret Scanning (Gitleaks)
-    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Run Gitleaks
-        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7  # v2.3.9
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITLEAKS_ENABLE_COMMENTS: 'false'
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: 'false'
 
   install-smoke-test:
+    needs: changes
+    if: needs.changes.outputs.route == 'full'
+    timeout-minutes: 15
     name: Install Smoke Test (${{ matrix.distro }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -91,19 +91,21 @@ jobs:
           - distro: archlinux
             image: archlinux:latest
             setup: pacman -Syu --noconfirm --needed git base-devel rust pkgconf dbus glib2 gtk4 libadwaita gstreamer gst-plugins-base fuse3 util-linux
-          - distro: fedora-40
-            image: fedora:40
-            setup: dnf -y install git gcc pkgconf-pkg-config rust cargo glib2-devel gtk4-devel libadwaita-devel gstreamer1-devel fuse3-devel dbus-devel util-linux shadow-utils
+          - distro: fedora-44
+            image: fedora:44
+            setup: dnf -y install git cargo util-linux shadow-utils
           - distro: ubuntu-24.04
             image: ubuntu:24.04
-            setup: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y git build-essential pkg-config libdbus-1-dev libglib2.0-dev libgtk-4-dev libadwaita-1-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev fuse3 cargo
+            setup: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y git ca-certificates cargo util-linux
     container:
       image: ${{ matrix.image }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Install dependencies
         run: ${{ matrix.setup }}
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - name: Assert root execution refusal in install.sh
         run: |
           set +e
@@ -129,3 +131,33 @@ jobs:
           su - testuser -c "export PATH=\"\$HOME/.local/bin:\$PATH\" && cd '$GITHUB_WORKSPACE' && ./packaging/install.sh --dry-run"
           su - testuser -c "export PATH=\"\$HOME/.local/bin:\$PATH\" && cd '$GITHUB_WORKSPACE' && ./packaging/install.sh --uninstall --dry-run"
           su - testuser -c "export PATH=\"\$HOME/.local/bin:\$PATH\" && cd '$GITHUB_WORKSPACE' && ./packaging/install.sh --uninstall --purge --dry-run"
+
+  ci-ok:
+    if: always()
+    needs: [changes, rust, docs, packaging, secret-scan, install-smoke-test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require successful checks for the selected route
+        env:
+          ROUTE: ${{ needs.changes.outputs.route }}
+          NOTES_OK: ${{ needs.changes.outputs.notes-ok }}
+          CHANGES: ${{ needs.changes.result }}
+          DOCS: ${{ needs.docs.result }}
+          SECRETS: ${{ needs.secret-scan.result }}
+          RUST: ${{ needs.rust.result }}
+          PACKAGING: ${{ needs.packaging.result }}
+          INSTALL: ${{ needs.install-smoke-test.result }}
+        run: |
+          test "$CHANGES" = success && test "$DOCS" = success && test "$SECRETS" = success || exit 1
+          if [[ "$NOTES_OK" != true ]]; then
+            echo "::error::Changelog verification failed. See the changes job."
+            exit 1
+          fi
+          case "$ROUTE" in
+            docs) expected=skipped ;;
+            full) expected=success ;;
+            *) exit 1 ;;
+          esac
+          test "$RUST" = "$expected" && test "$PACKAGING" = "$expected" && test "$INSTALL" = "$expected"

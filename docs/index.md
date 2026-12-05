@@ -42,7 +42,7 @@ Protocol pages by service:
 - [CONTRIBUTING.md](../CONTRIBUTING.md): ground rules (documentation and privacy), the PR checklist
   and how to report bugs.
 - [CHANGELOG.md](../CHANGELOG.md): user-visible changes.
-- [`.notes/`](../.notes/index.md): the design log. Each note records what was built, how and why.
+- `.notes/`: the design log. Each note records what was built, how and why.
 - [`packaging/README.md`](../packaging/README.md): the short guide that `install.sh` copies to
   `~/.local/share/doc/smartconnect-linux/`.
 

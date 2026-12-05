@@ -36,7 +36,7 @@ rustup update stable >/dev/null 2>&1 || :
 echo "==> Building the workspace"
 rm -rf /build && mkdir -p /build
 # Copy the checkout without build output or personal settings (the live Noctalia settings).
-(cd /src && tar --exclude=./target --exclude='*/target' --exclude=./.git \
+(cd /src && tar --exclude=./target --exclude=./dist --exclude=./.notes --exclude='*/target' --exclude=./.git \
 	--exclude=./noctalia-plugin/smart-connect/settings.json -cf - .) | tar -xf - -C /build
 cd /build
 cargo build --release --workspace --locked
@@ -65,7 +65,8 @@ chmod +x /tools/quick-sharun
 
 rm -rf /appimage && mkdir -p /appimage && cd /appimage
 export APPDIR=/appimage/AppDir OUTPATH=/out
-mkdir -p "$APPDIR"
+mkdir -p "$APPDIR/bin"
+install -m755 /build/packaging/smartconnect-share /build/packaging/smartconnect-send "$APPDIR/bin/"
 cp /src/packaging/appimage/AppRun.sh "$APPDIR"/AppRun.sh
 chmod +x "$APPDIR"/AppRun.sh
 
@@ -73,7 +74,8 @@ chmod +x "$APPDIR"/AppRun.sh
 share="$APPDIR/share/smartconnect-linux"
 mkdir -p "$share"
 cp /build/packaging/dev.smartconnect.Linux.desktop /build/packaging/dev.smartconnect.Linux.svg \
-	/build/packaging/dev.smartconnect.Display.desktop /build/packaging/systemd/smartconnectd.service "$share"/
+	/build/packaging/dev.smartconnect.Display.desktop /build/packaging/dev.smartconnect.Share.desktop \
+	/build/packaging/systemd/smartconnectd.service "$share"/
 cp -a /build/noctalia-plugin/smart-connect "$share"/noctalia-plugin
 rm -f "$share"/noctalia-plugin/settings.json
 
@@ -88,6 +90,8 @@ export ICON=/build/packaging/dev.smartconnect.Linux.svg
 export MAIN_BIN=smartconnect-gui
 export DEPLOY_GTK=1 DEPLOY_GSTREAMER=1 DEPLOY_OPENGL=1 DEPLOY_PIPEWIRE=1 DEPLOY_PULSE=1 DEPLOY_P11KIT=1
 export UPINFO="gh-releases-zsync|vemru|linuxsmartconnect|latest|*x86_64.AppImage.zsync"
+# Smaller compression blocks keep the release build within hosted runner memory.
+export DWARFS_COMP="zstd:level=12 -S22"
 export OUTPUT_APPIMAGE=1
 # The programs need a phone, a session bus and a compositor; there is none here, so only a short
 # trace run each (the GStreamer plugins and VA drivers are passed explicitly instead).

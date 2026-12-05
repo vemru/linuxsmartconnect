@@ -20,7 +20,7 @@ fi
 set -e
 
 MAIN_BIN=smartconnect-gui
-PROGRAMS="smartconnectd smartconnect-gui smartconnect-mirror smartconnect-crosscontrol smartconnect-display smartconnect-webcam smartconnect-files smartconnect-fex"
+PROGRAMS="smartconnectd smartconnect-gui smartconnect-mirror smartconnect-crosscontrol smartconnect-display smartconnect-webcam smartconnect-files smartconnect-fex smartconnect-share smartconnect-send"
 APP_ID=dev.smartconnect.Linux
 ARG0="${ARGV0:-$0}"
 unset ARGV0
@@ -31,7 +31,7 @@ export ARG0 APPDIR PATH
 data_home=${XDG_DATA_HOME:-$HOME/.local/share}
 config_home=${XDG_CONFIG_HOME:-$HOME/.config}
 opt_dir=$HOME/.local/opt/smartconnect-linux
-bin_dir=$HOME/.local/bin
+bin_dir=${PREFIX:-$HOME/.local}/bin
 apps_dir=$data_home/applications
 icon_dir=$data_home/icons/hicolor/scalable/apps
 unit_dir=$config_home/systemd/user
@@ -80,17 +80,22 @@ install_app() {
 	mkdir -p "$apps_dir" "$icon_dir"
 	# Absolute Exec= lines: they work without PATH, and KWin matches the display helper's
 	# entry against the real path of the running program.
-	sed -e "s|^Exec=smartconnect-gui|Exec=$opt_dir/bin/smartconnect-gui|" \
-		"$share/$APP_ID.desktop" > "$apps_dir/$APP_ID.desktop"
-	sed -e "s|^Exec=smartconnect-display|Exec=$opt_dir/bin/smartconnect-display|" \
-		"$share/dev.smartconnect.Display.desktop" > "$apps_dir/dev.smartconnect.Display.desktop"
+	desktop_bin=$(printf '%s' "$opt_dir/bin" | sed 's/[%]/&&/g; s/[\\&|]/\\&/g; s/"/\\\\"/g')
+	for entry in "$APP_ID" dev.smartconnect.Display dev.smartconnect.Share; do
+		sed -E 's|^Exec=(smartconnect-[a-z]+)|Exec="'"$desktop_bin"'/\1"|' \
+			"$share/$entry.desktop" > "$apps_dir/$entry.desktop"
+	done
 	cp -f "$share/$APP_ID.svg" "$icon_dir/$APP_ID.svg"
-	command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q "$apps_dir" || :
-	command -v kbuildsycoca6 >/dev/null 2>&1 && kbuildsycoca6 >/dev/null 2>&1 || :
+	if command -v update-desktop-database >/dev/null 2>&1; then
+		update-desktop-database -q "$apps_dir" || :
+	fi
+	if command -v kbuildsycoca6 >/dev/null 2>&1; then
+		kbuildsycoca6 >/dev/null 2>&1 || :
+	fi
 
 	say "Installing the systemd user unit"
 	mkdir -p "$unit_dir"
-	sed -e "s|%h/\.local/bin/smartconnectd|$opt_dir/bin/smartconnectd|g" \
+	sed 's|%h/\.local/bin/smartconnectd|"%h/.local/opt/smartconnect-linux/bin/smartconnectd"|' \
 		"$share/smartconnectd.service" > "$unit_dir/smartconnectd.service"
 
 	if [ -d "$config_home/noctalia" ]; then
@@ -134,20 +139,23 @@ uninstall_app() {
 		systemctl --user disable --now smartconnectd.service 2>/dev/null || :
 	fi
 	rm -f "$unit_dir/smartconnectd.service"
-	have_user_manager && systemctl --user daemon-reload || :
+	if have_user_manager; then
+		systemctl --user daemon-reload || :
+	fi
 	for p in $PROGRAMS; do
 		# Only our own links: never a program installed another way under the same name.
 		if [ -L "$bin_dir/$p" ] && [ "$(readlink "$bin_dir/$p")" = "$opt_dir/bin/$p" ]; then
 			rm -f "$bin_dir/$p"
 		fi
 	done
-	rm -f "$apps_dir/$APP_ID.desktop" "$apps_dir/dev.smartconnect.Display.desktop" "$icon_dir/$APP_ID.svg"
+	rm -f "$apps_dir/$APP_ID.desktop" "$apps_dir/dev.smartconnect.Display.desktop" \
+		"$apps_dir/dev.smartconnect.Share.desktop" "$icon_dir/$APP_ID.svg"
 	rm -rf "$opt_dir"
 	echo "Removed. Your settings and pairing (~/.config/smartconnect-linux, ~/.local/share/smartconnect-linux)"
 	echo "and the Noctalia plugin ($plugin_dir) are left in place."
 }
 
-case "$1" in
+case "${1:-}" in
 	--install) install_app "$@"; exit 0 ;;
 	--uninstall) uninstall_app; exit 0 ;;
 	--appimage-add-env)
@@ -161,9 +169,11 @@ case "$1" in
 esac
 
 if [ -f "$APPDIR"/AppRun.lib ]; then
+	# shellcheck source=/dev/null
 	. "$APPDIR"/AppRun.lib
 	for hook in "$APPDIR"/bin/*.hook; do
 		[ -e "$hook" ] || continue
+		# shellcheck source=/dev/null
 		. "$hook"
 	done
 fi
@@ -172,7 +182,7 @@ fi
 # else the GTK app.
 if [ -f "$APPDIR"/bin/"${ARG0##*/}" ]; then
 	TO_LAUNCH=$APPDIR/bin/${ARG0##*/}
-elif [ -n "$1" ] && [ -f "$APPDIR"/bin/"$1" ]; then
+elif [ -n "${1:-}" ] && [ -f "$APPDIR"/bin/"$1" ]; then
 	TO_LAUNCH=$APPDIR/bin/$1
 	shift
 else

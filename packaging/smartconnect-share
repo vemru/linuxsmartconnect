@@ -175,7 +175,11 @@ if [ "$count" -gt 0 ]; then
   # If not currently serving, launch smartconnect-files serve in the background
   if ! pgrep -u "${USER:-$(id -un)}" -f "smartconnect-files serve" >/dev/null 2>&1; then
     share_log="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/smartconnect-files-share.log"
-    FILES_BIN="$(command -v smartconnect-files 2>/dev/null || echo "$HOME/.local/bin/smartconnect-files")"
+    SCRIPT_DIR=$(dirname "$(readlink -f -- "$0")")
+    FILES_BIN="$SCRIPT_DIR/smartconnect-files"
+    if [ ! -x "$FILES_BIN" ]; then
+      FILES_BIN=$(command -v smartconnect-files) || FILES_BIN="$HOME/.local/bin/smartconnect-files"
+    fi
     if [ -x "$FILES_BIN" ]; then
       nohup "$FILES_BIN" serve --sharedir "$REAL_SHARE_DIR" >> "$share_log" 2>&1 &
     fi
@@ -183,6 +187,7 @@ if [ "$count" -gt 0 ]; then
 fi
 
 # Display user feedback
+# shellcheck disable=SC2088  # show a literal tilde in notifications
 share_name="~/$(basename "$REAL_SHARE_DIR")"
 if [ "$count" -gt 0 ]; then
   if [ "$IS_CONNECTED" -eq 1 ]; then

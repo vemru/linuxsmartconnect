@@ -3,7 +3,7 @@
 smartconnect-linux has one daemon that speaks the phone's protocol, separate helper processes for
 the media-heavy features, and desktop front-ends. Everything on the PC talks to the daemon over one
 local control socket. This page shows how the pieces fit together. The wire protocol itself is in
-[docs/protocol/](protocol/README.md), and the design history is in [`.notes/`](../.notes/index.md).
+[docs/protocol/](protocol/README.md), and the design history is in `.notes/`.
 
 - [Processes](#processes)
 - [Inside the daemon](#inside-the-daemon)

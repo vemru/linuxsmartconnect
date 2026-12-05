@@ -60,7 +60,9 @@ if ! modinfo v4l2loopback >/dev/null 2>&1; then
             ;;
         *)
             if [[ "$ID_LIKE" == *"fedora"* ]] || [[ "$ID_LIKE" == *"rhel"* ]]; then
-                dnf install -y akmod-v4l2loopback kernel-devel && akmods --force || true
+                if dnf install -y akmod-v4l2loopback kernel-devel; then
+                    akmods --force || true
+                fi
             elif [[ "$ID_LIKE" == *"arch"* ]]; then
                 pacman -S --needed --noconfirm v4l2loopback-dkms linux-headers
             elif [[ "$ID_LIKE" == *"debian"* ]] || [[ "$ID_LIKE" == *"ubuntu"* ]]; then
@@ -117,7 +119,12 @@ if [ -e /dev/video10 ]; then
     echo "  2. In Google Meet or any browser/app, select 'Phone Camera' as your camera."
 else
     # Check if another video node was assigned
-    VIRT_DEV=$(ls -d /sys/devices/virtual/video4linux/video* 2>/dev/null | head -n 1 || true)
+    VIRT_DEV=""
+    for node in /sys/devices/virtual/video4linux/video*; do
+        [ -e "$node" ] || continue
+        VIRT_DEV=$node
+        break
+    done
     if [ -n "$VIRT_DEV" ]; then
         DEV_NAME=$(basename "$VIRT_DEV")
         ok "Virtual camera device /dev/$DEV_NAME is ready!"

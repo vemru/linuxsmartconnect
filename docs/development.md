@@ -195,7 +195,7 @@ Notes:
 
 1. **Document the protocol first** in `docs/protocol/<service>.md`: commands, payload shapes,
    sequences, pitfalls, each fact tagged OBSERVED or INFERRED. Use placeholders for every value
-   (see [CONTRIBUTING.md](../CONTRIBUTING.md#privacy-rules)).
+   (see [CONTRIBUTING.md](../CONTRIBUTING.md#privacy--redaction-rules)).
 2. **Choose where it runs.** Media, Wayland or GStreamer work goes in a helper crate. Small
    request/response logic goes in a daemon module.
 3. **Implement it.**
@@ -261,4 +261,4 @@ Mistakes that cost the most debugging time so far. The full details are in the
 | Phone display | `smartconnect-display --test-pattern` (no capture or input). `SMARTCONNECT_DISPLAY_DEBUG_RESIZE=1280x720` simulates a resolution request from the phone after 15 s, `SMARTCONNECT_DISPLAY_DEBUG_ROTATE=2` a turn to portrait (with `--follow-rotation`). The last SDP offer and answer are in `$XDG_RUNTIME_DIR/smartconnect-display.{offer,answer}.sdp`. To test the GTK app or the plugin without a phone, point `SMARTCONNECT_DISPLAY_BIN` (or the plugin's helper setting) at a stand-in script, as described in `.notes/display-frontend-ui.md`. |
 
 Logs and captures from your own phone contain personal data. Never commit them or paste them into
-issues unredacted (see [CONTRIBUTING.md](../CONTRIBUTING.md#privacy-rules)).
+issues unredacted (see [CONTRIBUTING.md](../CONTRIBUTING.md#privacy--redaction-rules)).

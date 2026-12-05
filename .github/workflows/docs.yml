@@ -1,0 +1,39 @@
+name: Documentation links
+
+on:
+  workflow_call:
+    inputs:
+      local-only:
+        type: boolean
+        default: false
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  links:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check documentation links
+        env:
+          LOCAL_ONLY: ${{ inputs.local-only }}
+        run: |
+          tool_dir=$(mktemp -d)
+          trap 'rm -rf -- "$tool_dir"' EXIT
+          archive=lychee-x86_64-unknown-linux-gnu.tar.gz
+          curl --retry 3 -fsSL -o "$tool_dir/$archive" \
+            "https://github.com/lycheeverse/lychee/releases/download/lychee-v0.24.2/$archive"
+          (cd "$tool_dir" && printf '%s  %s\n' \
+            1f4e0ef7f6554a6ed33dd7ac144fb2e1bbed98598e7af973042fc5cd43951c9a "$archive" | sha256sum --check)
+          tar -xzf "$tool_dir/$archive" -C "$tool_dir" --strip-components=1 lychee-x86_64-unknown-linux-gnu/lychee
+          "$tool_dir/lychee" --offline --include-fragments --no-progress './**/*.md'
+          if [[ "$LOCAL_ONLY" != true ]]; then
+            "$tool_dir/lychee" --scheme https --scheme http --no-progress --max-concurrency 4 './**/*.md'
+          fi

@@ -2,7 +2,7 @@
 
 This page covers what to install, how to build and install everything, how to run the daemon as a
 systemd user service, which firewall ports to open, and how to set up the optional front-ends. The
-[README quick start](../README.md#quick-start) is the short version.
+[README quick start](../README.md#installation) is the short version.
 
 - [AppImage](#appimage): the easiest way, any distribution, nothing to build
 - [What you need](#what-you-need)
@@ -55,9 +55,15 @@ driver for hardware video is optional (the AppImage ships Intel's and Mesa's; NV
 software), `fusermount3` for browsing the phone's files, and, only if you use them, the firewall
 rules, `v4l2loopback` for the webcam and `vkms` for Extend on niri (see below).
 
-Building it yourself: `packaging/appimage/make-appimage.sh` (needs Docker or Podman; about 15
+Building it yourself: `sh packaging/appimage/make-appimage.sh` (needs Docker or Podman; about 15
 minutes the first time) writes `dist/Smart_Connect-<version>-anylinux-x86_64.AppImage` and its
 `.zsync` file.
+
+For the command-line installer, install `curl`, `jq` and `sha256sum`, then run
+`bash packaging/web-install.sh` from a checkout. It downloads the latest stable AppImage,
+requires its matching entry in `SHA256SUMS` and runs the verified AppImage's installer.
+Use the manual download above for older releases without a checksum manifest.
+Set `PREFIX` to choose where the installer puts executable links.
 
 ## What you need
 
@@ -66,7 +72,7 @@ minutes the first time) writes `dist/Smart_Connect-<version>-anylinux-x86_64.App
 | Phone | A Motorola phone with the Smart Connect app. Tested: motorola edge 60 stylus with Smart Connect 09.0.3.013. Nothing is installed on the phone. |
 | Network | Phone and PC on the same Wi-Fi network and subnet (discovery uses mDNS), able to reach each other. Video goes directly between them over UDP, on the address the phone reached the daemon on (see [Troubleshooting](troubleshooting.md#mirroring-and-app-streaming) for networks where that isn't enough). |
 | Desktop | A Wayland compositor started as part of a systemd user session (`graphical-session.target`), plus a notification daemon. Developed on niri 26.04 with Noctalia Shell on Arch Linux. |
-| Rust | 1.88 or newer. The crates use edition 2024 and let-chains. |
+| Rust | Use current stable Rust. The locked dependencies require at least 1.96 and CI tests stable. |
 
 What each feature needs on the desktop side:
 
@@ -171,7 +177,7 @@ app. On Arch the headers ship in the packages above.
 
 Package names for the same pieces. You need a release that has GTK 4.18 and libadwaita 1.7 for the
 GTK app (Debian 13, Ubuntu 25.04 or newer). Install Rust with [rustup](https://rustup.rs) if the
-distribution's `rustc` is older than 1.88.
+distribution's `rustc` is older than the locked dependency requirements.
 
 ```sh
 sudo apt install git build-essential pkg-config libdbus-1-dev libwayland-dev \
