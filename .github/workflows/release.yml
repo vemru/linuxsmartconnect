@@ -1,0 +1,133 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  metadata:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      commit: ${{ steps.commit.outputs.sha }}
+      asset: ${{ steps.metadata.outputs.asset }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the release commit
+        id: commit
+        run: |
+          commit=$(git rev-parse HEAD)
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            git merge-base --is-ancestor "$commit" refs/remotes/origin/master || {
+              echo "::error::Release tags must point to a commit on master."
+              exit 1
+            }
+          fi
+          echo "sha=$commit" >> "$GITHUB_OUTPUT"
+      - run: python3 tests/test_release_metadata.py
+      - name: Check release metadata
+        id: metadata
+        run: |
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            args+=(--tag "$GITHUB_REF_NAME")
+          fi
+          python3 .github/scripts/release_metadata.py "${args[@]}" --notes "$RUNNER_TEMP/release-notes.md"
+
+  quality:
+    needs: metadata
+    uses: ./.github/workflows/rust-checks.yml
+
+  build:
+    needs: [metadata, quality]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ASSET: ${{ needs.metadata.outputs.asset }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.metadata.outputs.commit }}
+          persist-credentials: false
+      - run: bash tests/test_web_install.sh
+      - name: Build the x86-64 AppImage
+        run: sh packaging/appimage/make-appimage.sh
+      - name: Smoke-test and stage the assets
+        run: |
+          bash tests/smoke_appimage.sh "dist/$ASSET"
+          staged="$RUNNER_TEMP/release-assets"
+          mkdir "$staged"
+          install -m755 "dist/$ASSET" "$staged/"
+          install -m644 "dist/$ASSET.zsync" "$staged/"
+          test -s "$staged/$ASSET.zsync"
+          grep -aFxq "Filename: $ASSET" "$staged/$ASSET.zsync"
+          python3 .github/scripts/release_metadata.py --notes "$staged/release-notes.md"
+          cd "$staged"
+          sha256sum "$ASSET" "$ASSET.zsync" > SHA256SUMS
+          sha256sum --strict --check SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage-x86-64
+          path: ${{ runner.temp }}/release-assets/
+          if-no-files-found: error
+          compression-level: 0
+
+  provenance:
+    needs: [metadata, build]
+    if: github.event_name == 'push' && github.repository == 'vemru/linuxsmartconnect' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: appimage-x86-64
+          path: assets
+      - uses: actions/attest@v4
+        with:
+          subject-path: |
+            assets/${{ needs.metadata.outputs.asset }}
+            assets/${{ needs.metadata.outputs.asset }}.zsync
+
+  publish:
+    needs: [metadata, build, provenance]
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.repository == 'vemru/linuxsmartconnect' &&
+      needs.metadata.result == 'success' && needs.build.result == 'success' &&
+      ((github.event.repository.private && needs.provenance.result == 'skipped') || needs.provenance.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: publish-tagged-release
+      queue: max
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.metadata.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: appimage-x86-64
+          path: ${{ runner.temp }}/assets
+      - name: Verify the staged release digests
+        working-directory: ${{ runner.temp }}/assets
+        run: sha256sum --strict --check SHA256SUMS
+      - name: Upload and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_COMMIT: ${{ needs.metadata.outputs.commit }}
+        run: |
+          python3 .github/scripts/publish_release.py "$GITHUB_REPOSITORY" \
+            "$GITHUB_REF_NAME" "$VERIFIED_COMMIT" "$RUNNER_TEMP/assets"

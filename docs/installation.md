@@ -55,7 +55,7 @@ driver for hardware video is optional (the AppImage ships Intel's and Mesa's; NV
 software), `fusermount3` for browsing the phone's files, and, only if you use them, the firewall
 rules, `v4l2loopback` for the webcam and `vkms` for Extend on niri (see below).
 
-Building it yourself: `packaging/appimage/make-appimage.sh` (needs Docker or Podman; about 15
+Building it yourself: `sh packaging/appimage/make-appimage.sh` (needs Docker or Podman; about 15
 minutes the first time) writes `dist/Smart_Connect-<version>-anylinux-x86_64.AppImage` and its
 `.zsync` file.
 
