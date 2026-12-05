@@ -1,0 +1,15 @@
+name: Dependency review
+
+on:
+  schedule:
+    - cron: '41 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    uses: ./.github/workflows/rust-checks.yml
+    with:
+      audit-only: true
