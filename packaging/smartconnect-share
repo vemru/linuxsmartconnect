@@ -178,7 +178,7 @@ if [ "$count" -gt 0 ]; then
     SCRIPT_DIR=$(dirname "$(readlink -f -- "$0")")
     FILES_BIN="$SCRIPT_DIR/smartconnect-files"
     if [ ! -x "$FILES_BIN" ]; then
-      FILES_BIN="$(command -v smartconnect-files 2>/dev/null || printf '%s\\n' "$HOME/.local/bin/smartconnect-files")"
+      FILES_BIN=$(command -v smartconnect-files) || FILES_BIN="$HOME/.local/bin/smartconnect-files"
     fi
     if [ -x "$FILES_BIN" ]; then
       nohup "$FILES_BIN" serve --sharedir "$REAL_SHARE_DIR" >> "$share_log" 2>&1 &

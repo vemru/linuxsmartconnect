@@ -24,7 +24,7 @@ class PolicyTests(unittest.TestCase):
         self.assertTrue(policy.needs_notes(["unknown"], "fix(gui): title"))
         self.assertTrue(policy.needs_notes(["packaging/appimage/AppRun.sh"], "Package it"))
         for paths in (["README.md"], ["tests/handshake.rs"], [".github/test.yml"],
-                      ["Cargo.toml", "Cargo.lock"]):
+                      ["Cargo.toml", "Cargo.lock"], ["fex/src/mock_tests.rs"]):
             self.assertFalse(policy.needs_notes(paths, "Maintenance"))
 
     def test_meaningful_notes(self):

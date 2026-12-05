@@ -26,9 +26,11 @@ JSON
 export XDG_CONFIG_HOME="$FAKE_CONFIG_HOME"
 export XDG_RUNTIME_DIR="$TMP_DIR/run"
 export XDG_STATE_HOME="$TMP_DIR/state"
-mkdir -p "$XDG_RUNTIME_DIR" "$TMP_DIR/mock-bin"
+export HOME="$TMP_DIR/home"
+mkdir -p "$XDG_RUNTIME_DIR" "$TMP_DIR/mock-bin" "$HOME"
 printf '#!/bin/sh\nexit 1\n' > "$TMP_DIR/mock-bin/pgrep"
 printf '#!/bin/sh\nexit 0\n' > "$TMP_DIR/mock-bin/notify-send"
+printf '#!/bin/sh\nexit 0\n' > "$TMP_DIR/mock-bin/smartconnect-files"
 chmod +x "$TMP_DIR/mock-bin/"*
 export PATH="$TMP_DIR/mock-bin:$PATH"
 
@@ -113,4 +115,21 @@ done
 test -f "$TEST_SHARE/mock-files-server-started"
 cmp "$SRC_DIR/installed.txt" "$TEST_SHARE/installed.txt"
 echo "[PASS] AppImage share found the bundled files server"
-echo "==> All 8 integration tests passed!"
+echo "==> Test 9: Source share launcher falls back to ~/.local/bin"
+fallback_bin="$TMP_DIR/fallback-path"
+mkdir -p "$fallback_bin" "$HOME/.local/bin"
+for tool in bash basename dirname id jq ln mkdir mktemp mv nohup realpath readlink touch; do
+  ln -s "$(command -v "$tool")" "$fallback_bin/$tool"
+done
+ln -s "$TMP_DIR/mock-bin/pgrep" "$fallback_bin/pgrep"
+cp "$BUNDLE_BIN/smartconnect-files" "$HOME/.local/bin/smartconnect-files"
+rm "$TEST_SHARE/mock-files-server-started"
+echo "from a source checkout" > "$SRC_DIR/fallback.txt"
+PATH="$fallback_bin" "$SHARE_SCRIPT" "$SRC_DIR/fallback.txt"
+for attempt in {1..40}; do
+  [ -f "$TEST_SHARE/mock-files-server-started" ] && break
+  sleep .05
+done
+test -f "$TEST_SHARE/mock-files-server-started"
+echo "[PASS] Source share found the local files server"
+echo "==> All 9 integration tests passed!"

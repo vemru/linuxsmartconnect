@@ -11,6 +11,7 @@ from release_metadata import SECTION, release_notes, version_metadata, verify_pk
 RELEASE_HEADING = re.compile(r"^## \[([^]\n]+)\] - \d{4}-\d{2}-\d{2}[ \t]*$", re.M)
 UNRELEASED = re.compile(r"^(#{2,3}) \[Unreleased\][ \t]*$", re.M)
 ENTRY = re.compile(r"^[-*] +(\S.*(?:\n[ \t]+\S.*)*)", re.M)
+TEST_ONLY = {"fex/src/mock_tests.rs"}
 VISIBLE_DIRS = {"src", "gui", "mirror", "crosscontrol", "display", "webcam",
                 "files", "fex", "desktop", "extras", "noctalia-plugin", "packaging"}
 
@@ -36,6 +37,7 @@ def route(paths):
 def needs_notes(paths, title):
     return bool(re.match(r"^(feat|fix)(\([^)]*\))?!?:", title)) or any(
         path.split("/", 1)[0] in VISIBLE_DIRS
+        and path not in TEST_ONLY
         and not markdown_path(path)
         and PurePosixPath(path).name != "Cargo.toml"
         for path in paths
