@@ -4,9 +4,8 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".github/scripts"))
-
 spec = importlib.util.spec_from_file_location(
-    "check_pr", Path(__file__).resolve().parents[1] / ".github/scripts/check-pr.py"
+    "check_pr", Path(sys.path[0]) / "check-pr.py"
 )
 policy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(policy)
@@ -30,10 +29,14 @@ class PolicyTests(unittest.TestCase):
 
     def test_meaningful_notes(self):
         old = "### [Unreleased]\n\n### Fixed\n\n- Existing.\n\n## [0.4.0] - 2026-11-27\n"
-        self.assertFalse(policy.notes_added(old, old.replace("### [Unreleased]", "## [Unreleased]")))
-        self.assertFalse(policy.notes_added(old, old.replace("- Existing.", " ")))
-        self.assertTrue(policy.notes_added(old, old.replace("- Existing.", "- Existing.\n- New fix.")))
-        self.assertFalse(policy.notes_added(old, old.replace("### Fixed", "### Added")))
+        normalized = old.replace("### [Unreleased]", "## [Unreleased]")
+        self.assertFalse(policy.notes_added(old, normalized))
+        self.assertFalse(policy.notes_added(normalized, normalized.replace("- Existing.", " ")))
+        self.assertTrue(policy.notes_added(old, normalized.replace("- Existing.", "- Existing.\n- New fix.")))
+        self.assertFalse(policy.notes_added(normalized, normalized.replace("### Fixed", "### Added")))
+        self.assertFalse(policy.notes_added(normalized, normalized.replace(
+            "## [0.4.0]", "## Other documentation\n\n- Unrelated bullet.\n\n## [0.4.0]"
+        )))
 
     def test_rollover_requires_exact_complete_notes(self):
         old = "## [Unreleased]\n\n- Fix A.\n  Complete note.\n\n## [0.4.0] - 2026-11-27\n"
@@ -41,6 +44,7 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(policy.rollover_version(old, new), "0.4.1")
         self.assertIsNone(policy.rollover_version(old, new.replace("2026-12-01", "2026-99-99")))
         self.assertIsNone(policy.rollover_version(old, new.replace("0.4.1", "invalid")))
+        self.assertIsNone(policy.rollover_version(old, new.replace("## [Unreleased]", "")))
         self.assertIsNone(policy.rollover_version(old, new.replace("  Complete note.\n", "")))
 
     def test_both_sides_of_a_rename_are_classified(self):

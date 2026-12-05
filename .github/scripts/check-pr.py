@@ -5,10 +5,11 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 
-from release_metadata import release_notes, version_metadata, verify_pkgver, workspace_version
+from release_metadata import SECTION, release_notes, version_metadata, verify_pkgver, workspace_version
 
 
 RELEASE_HEADING = re.compile(r"^## \[([^]\n]+)\] - \d{4}-\d{2}-\d{2}[ \t]*$", re.M)
+UNRELEASED = re.compile(r"^(#{2,3}) \[Unreleased\][ \t]*$", re.M)
 ENTRY = re.compile(r"^[-*] +(\S.*(?:\n[ \t]+\S.*)*)", re.M)
 VISIBLE_DIRS = {"src", "gui", "mirror", "crosscontrol", "display", "webcam",
                 "files", "fex", "desktop", "extras", "noctalia-plugin", "packaging"}
@@ -45,24 +46,27 @@ def entries(markdown):
     return {re.sub(r"\s+", " ", entry) for entry in ENTRY.findall(markdown)}
 
 
-def unreleased(markdown):
-    heading = re.search(r"^#{2,3} \[Unreleased\][ \t]*$", markdown, re.M)
-    if not heading:
-        return ""
-    following = RELEASE_HEADING.search(markdown, heading.end())
+def unreleased(markdown, *, canonical=False):
+    headings = list(UNRELEASED.finditer(markdown))
+    if len(headings) != 1 or (canonical and headings[0][1] != "##"):
+        return None
+    heading = headings[0]
+    following = SECTION.search(markdown, heading.end())
     return markdown[heading.end():following.start() if following else len(markdown)]
 
 
 def notes_added(before, after):
-    return bool(entries(unreleased(after)) - entries(unreleased(before)))
+    section = unreleased(after, canonical=True)
+    return section is not None and bool(entries(section) - entries(unreleased(before) or ""))
 
 
 def rollover_version(before, after):
     previous, current = RELEASE_HEADING.search(before), RELEASE_HEADING.search(after)
     if not current or (previous and current[1] == previous[1]):
         return None
-    pending = entries(unreleased(before))
-    if not pending or entries(unreleased(after)):
+    pending = entries(unreleased(before) or "")
+    remaining = unreleased(after, canonical=True)
+    if not pending or remaining is None or entries(remaining):
         return None
     version = current[1]
     try:

@@ -86,8 +86,12 @@ install_app() {
 			"$share/$entry.desktop" > "$apps_dir/$entry.desktop"
 	done
 	cp -f "$share/$APP_ID.svg" "$icon_dir/$APP_ID.svg"
-	command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q "$apps_dir" || :
-	command -v kbuildsycoca6 >/dev/null 2>&1 && kbuildsycoca6 >/dev/null 2>&1 || :
+	if command -v update-desktop-database >/dev/null 2>&1; then
+		update-desktop-database -q "$apps_dir" || :
+	fi
+	if command -v kbuildsycoca6 >/dev/null 2>&1; then
+		kbuildsycoca6 >/dev/null 2>&1 || :
+	fi
 
 	say "Installing the systemd user unit"
 	mkdir -p "$unit_dir"
@@ -135,7 +139,9 @@ uninstall_app() {
 		systemctl --user disable --now smartconnectd.service 2>/dev/null || :
 	fi
 	rm -f "$unit_dir/smartconnectd.service"
-	have_user_manager && systemctl --user daemon-reload || :
+	if have_user_manager; then
+		systemctl --user daemon-reload || :
+	fi
 	for p in $PROGRAMS; do
 		# Only our own links: never a program installed another way under the same name.
 		if [ -L "$bin_dir/$p" ] && [ "$(readlink "$bin_dir/$p")" = "$opt_dir/bin/$p" ]; then

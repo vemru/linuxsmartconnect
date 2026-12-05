@@ -60,7 +60,9 @@ if ! modinfo v4l2loopback >/dev/null 2>&1; then
             ;;
         *)
             if [[ "$ID_LIKE" == *"fedora"* ]] || [[ "$ID_LIKE" == *"rhel"* ]]; then
-                dnf install -y akmod-v4l2loopback kernel-devel && akmods --force || true
+                if dnf install -y akmod-v4l2loopback kernel-devel; then
+                    akmods --force || true
+                fi
             elif [[ "$ID_LIKE" == *"arch"* ]]; then
                 pacman -S --needed --noconfirm v4l2loopback-dkms linux-headers
             elif [[ "$ID_LIKE" == *"debian"* ]] || [[ "$ID_LIKE" == *"ubuntu"* ]]; then

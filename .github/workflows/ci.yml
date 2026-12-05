@@ -56,8 +56,7 @@ jobs:
           shellcheck -s bash packaging/arch/{PKGBUILD,smartconnect-linux.install}
       - run: bash tests/test_smartconnect_share.sh
       - run: bash tests/test_web_install.sh
-      - run: python3 tests/test_ci_policy.py
-      - run: python3 tests/test_opencode_request.py
+      - run: python3 -m unittest discover -s tests -p 'test_*.py'
 
   secret-scan:
     name: Secret Scanning (Gitleaks)
