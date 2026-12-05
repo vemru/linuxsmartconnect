@@ -40,11 +40,12 @@ def checked_release(repo, tag, expected):
 
 
 def verify_remote_tag(repo, tag, commit):
-    remote = f"https://github.com/{repo}.git"
-    ref = f"refs/tags/{tag}"
-    result = subprocess.check_output(["git", "ls-remote", "--exit-code", remote, ref, f"{ref}^{{}}"], text=True)
-    refs = {name: sha for sha, name in (line.split() for line in result.splitlines())}
-    if refs.get(f"{ref}^{{}}", refs.get(ref)) != commit:
+    obj = json.loads(gh("api", f"repos/{repo}/git/ref/tags/{tag}"))["object"]
+    for _ in range(8):
+        if obj["type"] != "tag":
+            break
+        obj = json.loads(gh("api", f"repos/{repo}/git/tags/{obj['sha']}"))["object"]
+    if obj["type"] != "commit" or obj["sha"] != commit:
         raise ValueError("The remote tag no longer points to the verified commit.")
 
 
@@ -89,6 +90,7 @@ def main():
     )
     latest = may_be_latest(args.tag, stable_tags)
     print(gh("release", "edit", args.tag, "--repo", repo, "--draft=false",
+                 "--notes-file", str(args.directory / "release-notes.md"),
                  f"--prerelease={str(prerelease).lower()}", f"--latest={str(latest).lower()}").decode().strip())
 
 

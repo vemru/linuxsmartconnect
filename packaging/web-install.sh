@@ -26,8 +26,11 @@ trap 'rm -rf -- "$tmp"' EXIT
 curl -fsSL -o "$tmp/SHA256SUMS" "$release_url/SHA256SUMS" ||
   die "SHA256SUMS is unavailable for $tag. Download the release manually."
 digest=$(awk -v asset="$asset" '
-  $2 == asset { count++; digest = $1 }
-  END { if (count != 1) exit 1; print digest }
+  $2 == asset || $2 == "*" asset {
+    count++
+    if ($0 == $1 "  " asset || $0 == $1 " *" asset) digest = $1
+  }
+  END { if (count != 1 || digest == "") exit 1; print digest }
 ' "$tmp/SHA256SUMS") || die "Expected exactly one SHA-256 entry for $asset."
 [[ $digest =~ ^[[:xdigit:]]{64}$ ]] || die "Invalid SHA-256 digest for $asset."
 

@@ -5,8 +5,11 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 
+from release_metadata import release_notes, version_metadata, verify_pkgver, workspace_version
 
-RELEASE_HEADING = re.compile(r"^## \[[^]\n]+\] - \d{4}-\d{2}-\d{2}\s*$", re.M)
+
+RELEASE_HEADING = re.compile(r"^## \[([^]\n]+)\] - \d{4}-\d{2}-\d{2}[ \t]*$", re.M)
+ENTRY = re.compile(r"^[-*] +(\S.*(?:\n[ \t]+\S.*)*)", re.M)
 VISIBLE_DIRS = {"src", "gui", "mirror", "crosscontrol", "display", "webcam",
                 "files", "fex", "desktop", "extras", "noctalia-plugin", "packaging"}
 
@@ -39,25 +42,51 @@ def needs_notes(paths, title):
 
 
 def entries(markdown):
-    return set(re.findall(r"^[-*] +(\S.*)$", markdown, re.M))
+    return {re.sub(r"\s+", " ", entry) for entry in ENTRY.findall(markdown)}
 
 
 def unreleased(markdown):
     heading = re.search(r"^#{2,3} \[Unreleased\][ \t]*$", markdown, re.M)
-    return RELEASE_HEADING.split(markdown[heading.end():], maxsplit=1)[0] if heading else ""
+    if not heading:
+        return ""
+    following = RELEASE_HEADING.search(markdown, heading.end())
+    return markdown[heading.end():following.start() if following else len(markdown)]
 
 
 def notes_added(before, after):
     return bool(entries(unreleased(after)) - entries(unreleased(before)))
 
 
-def release_prepared(before, after):
+def rollover_version(before, after):
     previous, current = RELEASE_HEADING.search(before), RELEASE_HEADING.search(after)
-    if not current or (previous and current.group() == previous.group()):
-        return False
+    if not current or (previous and current[1] == previous[1]):
+        return None
     pending = entries(unreleased(before))
-    new_section = RELEASE_HEADING.split(after[current.end():], maxsplit=1)[0]
-    return bool(pending) and pending <= entries(new_section) and not entries(unreleased(after))
+    if not pending or entries(unreleased(after)):
+        return None
+    version = current[1]
+    try:
+        version_metadata(version)
+        section = release_notes(after, version)
+    except ValueError:
+        return None
+    return version if pending <= entries(section) else None
+
+
+def release_prepared(before, after):
+    version = rollover_version(before, after)
+    if version is None:
+        return False
+    try:
+        metadata = json.loads(subprocess.check_output(
+            ["cargo", "metadata", "--no-deps", "--locked", "--format-version", "1"]
+        ))
+        workspace_version(metadata, f"v{version}")
+        arch_version, _ = version_metadata(version)
+        verify_pkgver(Path("packaging/arch/PKGBUILD").read_text(), arch_version)
+    except (ValueError, OSError, subprocess.CalledProcessError):
+        return False
+    return True
 
 
 def event_changes(event):

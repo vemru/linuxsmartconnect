@@ -80,7 +80,10 @@ jobs:
           OPENCODE_DISABLE_AUTOUPDATE: 'true'
           OPENCODE_DISABLE_SHARE: 'true'
         run: |
-          [[ "$MODEL" =~ ^[a-zA-Z0-9_-]+/[^[:space:]]+$ ]] && [[ -n "$OPENCODE_PROVIDER_API_KEY" ]]
+          if [[ ! "$MODEL" =~ ^[a-zA-Z0-9_-]+/[^[:space:]]+$ || -z "$OPENCODE_PROVIDER_API_KEY" ]]; then
+            echo "::error::Configure OPENCODE_MODEL and OPENCODE_PROVIDER_API_KEY."
+            exit 1
+          fi
           provider="${MODEL%%/*}"
           jq -n --arg provider "$provider" '{
             permission: "deny",

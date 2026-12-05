@@ -1,6 +1,9 @@
 import importlib.util
 from pathlib import Path
+import sys
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".github/scripts"))
 
 spec = importlib.util.spec_from_file_location(
     "check_pr", Path(__file__).resolve().parents[1] / ".github/scripts/check-pr.py"
@@ -31,6 +34,14 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(policy.notes_added(old, old.replace("- Existing.", " ")))
         self.assertTrue(policy.notes_added(old, old.replace("- Existing.", "- Existing.\n- New fix.")))
         self.assertFalse(policy.notes_added(old, old.replace("### Fixed", "### Added")))
+
+    def test_rollover_requires_exact_complete_notes(self):
+        old = "## [Unreleased]\n\n- Fix A.\n  Complete note.\n\n## [0.4.0] - 2026-11-27\n"
+        new = old.replace("- Fix A.", "## [0.4.1] - 2026-12-01\n\n- Fix A.")
+        self.assertEqual(policy.rollover_version(old, new), "0.4.1")
+        self.assertIsNone(policy.rollover_version(old, new.replace("2026-12-01", "2026-99-99")))
+        self.assertIsNone(policy.rollover_version(old, new.replace("0.4.1", "invalid")))
+        self.assertIsNone(policy.rollover_version(old, new.replace("  Complete note.\n", "")))
 
     def test_both_sides_of_a_rename_are_classified(self):
         self.assertEqual(policy.route(["packaging/install.sh", "docs/install.md"]), "full")
