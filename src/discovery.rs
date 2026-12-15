@@ -23,7 +23,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use futures_util::{SinkExt, StreamExt};
-use rand::RngCore;
+use rand::TryRng;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -55,7 +55,9 @@ const TAG_LEN: usize = 16;
 pub fn seal(key_b64: &str, sender_nonce: &[u8], plaintext: &[u8]) -> Result<Vec<u8>> {
     ensure!(sender_nonce.len() == 16, "nonce id must be 16 bytes");
     let mut iv = [0u8; IV_LEN];
-    rand::rngs::OsRng.fill_bytes(&mut iv);
+    rand::rngs::SysRng
+        .try_fill_bytes(&mut iv)
+        .expect("OS RNG failed");
     seal_with_iv(key_b64, sender_nonce, &iv, plaintext)
 }
 
