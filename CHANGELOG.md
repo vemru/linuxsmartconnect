@@ -12,6 +12,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The
 
 - Verify the downloaded AppImage against the published SHA-256 digest before installing. AppImage
   setup also installs the send/share helpers and the share launcher.
+- Keep building with rustls 0.23.48: its `ring` provider is now deprecated for lacking
+  post-quantum key exchange, so the pinned-phone TLS call sites explicitly allow that
+  deprecation (the phone peers are legacy-only; migrating the crypto backend is separate).
 
 ## [0.4.0] - 2026-11-27
 
