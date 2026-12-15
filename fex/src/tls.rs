@@ -103,6 +103,7 @@ impl ServerCertVerifier for PinnedVerifier {
 
 /// A rustls client config that accepts only the certificate whose fingerprint is `fp`. ALPN offers
 /// `http/1.1` only: the server also speaks h2, which a WebSocket upgrade can't use.
+#[allow(deprecated)] // ring provider: no PQ kx, but the phone's fex server is legacy RSA
 pub fn client_config(fp: &str) -> Result<Arc<ClientConfig>> {
     let Some(expected) = normalize_fingerprint(fp) else {
         bail!("the advertised fingerprint is not a SHA-256 hex digest");

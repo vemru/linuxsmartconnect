@@ -1207,6 +1207,7 @@ mod tests {
     /// crate) with FUSE, kill the server, check calls fail fast instead of hanging, restart it, check
     /// the mount recovers by itself, then unmount the way a signal does. Needs `/dev/fuse` and
     /// `fusermount3`: `cargo test -p smartconnect-files -- --ignored`.
+    #[allow(deprecated)]
     #[test]
     #[ignore]
     fn mount_survives_a_server_restart() {
