@@ -72,7 +72,7 @@ jobs:
           cd "$staged"
           sha256sum "$ASSET" "$ASSET.zsync" > SHA256SUMS
           sha256sum --strict --check SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: appimage-x86-64
           path: ${{ runner.temp }}/release-assets/
