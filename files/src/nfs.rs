@@ -30,6 +30,7 @@ pub struct MountTarget {
 }
 
 /// Opens the fingerprint-pinned mutual-TLS connection and mounts the phone's NFS export.
+#[allow(deprecated)]
 pub async fn connect(id: &Identity, t: &MountTarget) -> Result<NfsConn> {
     // Make sure a process-default crypto provider exists (some rustls/tokio-rustls paths look it up).
     let _ = rustls::crypto::ring::default_provider().install_default();

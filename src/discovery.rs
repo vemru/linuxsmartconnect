@@ -23,7 +23,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use futures_util::{SinkExt, StreamExt};
-use rand::RngCore;
+use rand::TryRng;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -55,7 +55,9 @@ const TAG_LEN: usize = 16;
 pub fn seal(key_b64: &str, sender_nonce: &[u8], plaintext: &[u8]) -> Result<Vec<u8>> {
     ensure!(sender_nonce.len() == 16, "nonce id must be 16 bytes");
     let mut iv = [0u8; IV_LEN];
-    rand::rngs::OsRng.fill_bytes(&mut iv);
+    rand::rngs::SysRng
+        .try_fill_bytes(&mut iv)
+        .expect("OS RNG failed");
     seal_with_iv(key_b64, sender_nonce, &iv, plaintext)
 }
 
@@ -68,9 +70,10 @@ fn seal_with_iv(
     let mut frame = Vec::with_capacity(HEADER_LEN + IV_LEN + plaintext.len() + TAG_LEN);
     frame.extend_from_slice(sender_nonce);
     frame.push(TYPE_ENCRYPTED);
+    let gcm_nonce = Nonce::try_from(iv.as_slice()).expect("IV is 12 bytes");
     let ct = cipher(key_b64)?
         .encrypt(
-            Nonce::from_slice(iv),
+            &gcm_nonce,
             Payload {
                 msg: plaintext,
                 aad: &frame[..HEADER_LEN],
@@ -95,9 +98,10 @@ pub fn open(key_b64: &str, frame: &[u8]) -> Result<(Vec<u8>, u8, Vec<u8>)> {
         "unexpected discovery frame type {kind}"
     );
     let iv = &frame[HEADER_LEN..HEADER_LEN + IV_LEN];
+    let gcm_nonce = Nonce::try_from(iv).expect("IV is 12 bytes");
     let pt = cipher(key_b64)?
         .decrypt(
-            Nonce::from_slice(iv),
+            &gcm_nonce,
             Payload {
                 msg: &frame[HEADER_LEN + IV_LEN..],
                 aad: &frame[..HEADER_LEN],
@@ -235,6 +239,7 @@ pub async fn dial_phone(
 
 /// Opens `wss://addr/readyfor/mdns`, sends the sealed invite as one binary frame, then lingers
 /// briefly: the phone answers by dialing our control port, not on this socket.
+#[allow(deprecated)] // ring provider: no PQ kx, but the phone's mDNS peer is legacy-only
 pub async fn push_invite(
     addr: SocketAddr,
     our_nonce_b64: &str,
@@ -508,6 +513,7 @@ impl ServerCertVerifier for FingerprintVerifier {
         Ok(HandshakeSignatureValid::assertion())
     }
 
+    #[allow(deprecated)]
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         rustls::crypto::ring::default_provider()
             .signature_verification_algorithms

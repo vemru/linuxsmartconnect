@@ -36,6 +36,7 @@ async fn start_mock(archive: Vec<u8>, files_json: String) -> Mock {
 }
 
 /// Like [`start_mock`], but `sendRequest` announces `total` bytes.
+#[allow(deprecated)]
 async fn start_mock_announcing(archive: Vec<u8>, files_json: String, total: usize) -> Mock {
     let key = rcgen::KeyPair::generate().unwrap();
     let cert = rcgen::CertificateParams::new(vec!["Lenovo".to_owned()])

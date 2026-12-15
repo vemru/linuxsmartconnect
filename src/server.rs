@@ -600,6 +600,7 @@ impl Daemon {
     }
 }
 
+#[allow(deprecated)] // ring provider: no PQ kx, but the phone's control peer is legacy-only
 pub fn tls_acceptor(id: &Identity) -> Result<TlsAcceptor> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = ServerConfig::builder_with_provider(provider)
