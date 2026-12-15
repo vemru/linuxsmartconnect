@@ -7,7 +7,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
-use rand::RngCore;
+use rand::TryRng;
 use rsa::pkcs8::EncodePrivateKey;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -121,7 +121,9 @@ pub fn product_name() -> String {
 /// `salt8 || SHA256(realId || salt8)[..8]`, base64 — the phone's `gy3.s` per-session id.
 pub fn nonce_id(real_id_b64: &str) -> String {
     let mut salt = [0u8; 8];
-    rand::rngs::OsRng.fill_bytes(&mut salt);
+    rand::rngs::SysRng
+        .try_fill_bytes(&mut salt)
+        .expect("OS RNG failed");
     B64.encode(salted(real_id_b64, &salt))
 }
 
@@ -142,7 +144,9 @@ fn salted(real_id_b64: &str, salt: &[u8]) -> Vec<u8> {
 
 fn random_id() -> String {
     let mut bytes = [0u8; 16];
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    rand::rngs::SysRng
+        .try_fill_bytes(&mut bytes)
+        .expect("OS RNG failed");
     B64.encode(bytes)
 }
 
@@ -153,7 +157,8 @@ fn default_device_name() -> String {
 /// RSA-2048 like the Windows peer (`common/selfsign`). The phone only checks the
 /// fingerprint, so the subject is ours and the validity is long to keep the pin stable.
 fn generate_cert(device_name: &str) -> Result<(String, String)> {
-    let rsa_key = rsa::RsaPrivateKey::new(&mut rand::rngs::OsRng, 2048)?;
+    // rsa 0.9 still takes rand_core 0.6 RNGs, so its OsRng comes from there.
+    let rsa_key = rsa::RsaPrivateKey::new(&mut rand_core_0_6::OsRng, 2048)?;
     let pkcs8 = rsa_key.to_pkcs8_der()?;
     let pkcs8 =
         tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer::from(pkcs8.as_bytes().to_vec());
@@ -167,7 +172,9 @@ fn generate_cert(device_name: &str) -> Result<(String, String)> {
     params.not_before = rcgen::date_time_ymd(2025, 1, 1);
     params.not_after = rcgen::date_time_ymd(2045, 1, 1);
     let mut serial = [0u8; 16];
-    rand::rngs::OsRng.fill_bytes(&mut serial);
+    rand::rngs::SysRng
+        .try_fill_bytes(&mut serial)
+        .expect("OS RNG failed");
     serial[0] &= 0x7f;
     params.serial_number = Some(rcgen::SerialNumber::from_slice(&serial));
 

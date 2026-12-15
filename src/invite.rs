@@ -9,7 +9,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use qrcode::render::{svg, unicode};
 use qrcode::{EcLevel, QrCode};
-use rand::{Rng, RngCore};
+use rand::{RngExt, TryRng};
 use serde_json::{Value, json};
 
 use crate::identity::Identity;
@@ -104,12 +104,14 @@ pub fn device_json(id: &Identity, ble_address: Option<&str>) -> Value {
 pub fn gen_token() -> String {
     const ALNUM: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     let mut bytes = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
-    let mut rng = rand::thread_rng();
+    rand::rngs::SysRng
+        .try_fill_bytes(&mut bytes)
+        .expect("OS RNG failed");
+    let mut rng = rand::rng();
     B64.encode(bytes)
         .chars()
         .map(|c| match c {
-            '=' | '+' | '/' => ALNUM[rng.gen_range(0..ALNUM.len())] as char,
+            '=' | '+' | '/' => ALNUM[rng.random_range(0..ALNUM.len())] as char,
             c => c,
         })
         .collect()
@@ -118,7 +120,9 @@ pub fn gen_token() -> String {
 /// `utils.GenRandomKey(256)`: base64 of 32 random bytes (standard alphabet kept).
 pub fn gen_key() -> String {
     let mut bytes = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    rand::rngs::SysRng
+        .try_fill_bytes(&mut bytes)
+        .expect("OS RNG failed");
     B64.encode(bytes)
 }
 
