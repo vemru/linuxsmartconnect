@@ -15,6 +15,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The
 - Keep building with rustls 0.23.48: its `ring` provider is now deprecated for lacking
   post-quantum key exchange, so the pinned-phone TLS call sites explicitly allow that
   deprecation (the phone peers are legacy-only; migrating the crypto backend is separate).
+- Update `rand` from 0.8 to 0.10 and migrate call sites to the new `SysRng`/`rng()` APIs,
+  keeping OS-seeded randomness for pairing keys, tokens, nonces and generated certificates.
 
 ## [0.4.0] - 2026-11-27
 
