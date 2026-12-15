@@ -23,7 +23,7 @@ jobs:
             git base-devel rust pkgconf dbus gtk4 libadwaita \
             gstreamer gst-plugins-base gst-plugins-base-libs \
             gst-plugins-good gst-plugins-bad gst-plugins-bad-libs gst-libav libnice ffmpeg
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Restore Cargo downloads
@@ -44,7 +44,7 @@ jobs:
     container: archlinux:latest
     steps:
       - run: pacman -Syu --noconfirm --needed git cargo-deny
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - run: cargo deny --locked check advisories licenses
