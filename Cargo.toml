@@ -16,7 +16,7 @@ resolver = "3"
 
 [dependencies]
 anyhow = "1.0.104"
-aes-gcm = "0.10.3"
+aes-gcm = "0.11.1"
 base64 = "0.23.1"
 bluer = { version = "0.17.4", features = ["bluetoothd"] }
 clap = { version = "4.6.7", features = ["derive"] }

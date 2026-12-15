@@ -70,9 +70,10 @@ fn seal_with_iv(
     let mut frame = Vec::with_capacity(HEADER_LEN + IV_LEN + plaintext.len() + TAG_LEN);
     frame.extend_from_slice(sender_nonce);
     frame.push(TYPE_ENCRYPTED);
+    let gcm_nonce = Nonce::try_from(iv.as_slice()).expect("IV is 12 bytes");
     let ct = cipher(key_b64)?
         .encrypt(
-            Nonce::from_slice(iv),
+            &gcm_nonce,
             Payload {
                 msg: plaintext,
                 aad: &frame[..HEADER_LEN],
@@ -97,9 +98,10 @@ pub fn open(key_b64: &str, frame: &[u8]) -> Result<(Vec<u8>, u8, Vec<u8>)> {
         "unexpected discovery frame type {kind}"
     );
     let iv = &frame[HEADER_LEN..HEADER_LEN + IV_LEN];
+    let gcm_nonce = Nonce::try_from(iv).expect("IV is 12 bytes");
     let pt = cipher(key_b64)?
         .decrypt(
-            Nonce::from_slice(iv),
+            &gcm_nonce,
             Payload {
                 msg: &frame[HEADER_LEN + IV_LEN..],
                 aad: &frame[..HEADER_LEN],
