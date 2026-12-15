@@ -186,6 +186,7 @@ struct ServeOptions {
     allow_public: bool,
 }
 
+#[allow(deprecated)]
 async fn serve(id: Identity, state_dir: PathBuf, opts: ServeOptions) -> Result<()> {
     let ServeOptions {
         share,

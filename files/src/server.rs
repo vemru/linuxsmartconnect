@@ -101,6 +101,7 @@ impl ClientCertVerifier for PinnedClientVerifier {
 }
 
 /// Builds the rustls server config: present our cert, require and pin the phone's client cert.
+#[allow(deprecated)] // ring provider: no PQ kx, but the phone's NFS peer is legacy-only
 fn server_config(id: &Identity, pinned: PinnedFps) -> Result<Arc<ServerConfig>> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let verifier = Arc::new(PinnedClientVerifier {
@@ -454,6 +455,7 @@ mod tests {
         d
     }
 
+    #[allow(deprecated)]
     #[tokio::test]
     async fn phone_style_client_mounts_reads_and_lists_over_tls() {
         let _ = rustls::crypto::ring::default_provider().install_default();
@@ -545,6 +547,7 @@ mod tests {
         conn.unmount().await.ok();
     }
 
+    #[allow(deprecated)]
     #[tokio::test]
     async fn unpinned_client_is_rejected() {
         let _ = rustls::crypto::ring::default_provider().install_default();
