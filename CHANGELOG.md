@@ -12,6 +12,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The
 
 - Verify the downloaded AppImage against the published SHA-256 digest before installing. AppImage
   setup also installs the send/share helpers and the share launcher.
+- Keep building with rustls 0.23.48: its `ring` provider is now deprecated for lacking
+  post-quantum key exchange, so the pinned-phone TLS call sites explicitly allow that
+  deprecation (the phone peers are legacy-only; migrating the crypto backend is separate).
+- Update `rand` from 0.8 to 0.10 and migrate call sites to the new `SysRng`/`rng()` APIs,
+  keeping OS-seeded randomness for pairing keys, tokens, nonces and generated certificates.
+- Update `aes-gcm` from 0.10 to 0.11 and migrate the discovery-frame nonce construction to
+  `TryFrom`, keeping the 12-byte IV layout unchanged.
 
 ## [0.4.0] - 2026-11-27
 

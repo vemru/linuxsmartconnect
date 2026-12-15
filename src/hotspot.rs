@@ -20,8 +20,8 @@
 use std::fmt;
 use std::sync::Arc;
 
-use rand::Rng;
-use rand::distributions::Alphanumeric;
+use rand::RngExt;
+use rand::distr::Alphanumeric;
 use serde_json::{Value, json};
 use tokio::process::Command;
 use tokio::sync::broadcast::error::RecvError;
@@ -59,7 +59,7 @@ impl fmt::Debug for HotspotConfig {
 impl HotspotConfig {
     /// A fresh SSID/passphrase for one hotspot session.
     pub fn generate() -> Self {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let tag: String = (0..4).map(|_| rng.sample(Alphanumeric) as char).collect();
         let pwd: String = (0..16).map(|_| rng.sample(Alphanumeric) as char).collect();
         Self {

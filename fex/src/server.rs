@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
-use rand::RngCore;
+use rand::TryRng;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
@@ -73,7 +73,9 @@ pub struct Registry {
 /// is a bearer secret for the download, so neither may be predictable.
 fn fresh_id(len: usize) -> String {
     let mut bytes = vec![0u8; len.div_ceil(2)];
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    rand::rngs::SysRng
+        .try_fill_bytes(&mut bytes)
+        .expect("OS RNG failed");
     hex::encode(bytes)[..len].to_owned()
 }
 
