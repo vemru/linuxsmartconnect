@@ -150,6 +150,7 @@ async fn phone_connect(ws_data: &Value) -> PhoneWs {
     phone_connect_path(ws_data, "/readyfor/").await
 }
 
+#[allow(deprecated)]
 async fn phone_connect_path(ws_data: &Value, path: &str) -> PhoneWs {
     let fp = B64.decode(ws_data["fp"].as_str().unwrap()).unwrap();
     let provider = Arc::new(rustls::crypto::ring::default_provider());

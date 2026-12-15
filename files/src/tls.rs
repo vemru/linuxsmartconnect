@@ -114,6 +114,7 @@ pub(crate) fn verify_signature(
 }
 
 /// Builds the rustls client config: present our cert, pin the phone by `phone_fingerprint`.
+#[allow(deprecated)] // ring provider: no PQ kx, but the phone's NFS peer is legacy-only
 pub fn client_config(id: &Identity, phone_fingerprint: &str) -> Result<Arc<ClientConfig>> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let verifier = Arc::new(FingerprintVerifier {

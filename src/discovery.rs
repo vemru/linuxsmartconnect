@@ -235,6 +235,7 @@ pub async fn dial_phone(
 
 /// Opens `wss://addr/readyfor/mdns`, sends the sealed invite as one binary frame, then lingers
 /// briefly: the phone answers by dialing our control port, not on this socket.
+#[allow(deprecated)] // ring provider: no PQ kx, but the phone's mDNS peer is legacy-only
 pub async fn push_invite(
     addr: SocketAddr,
     our_nonce_b64: &str,
@@ -508,6 +509,7 @@ impl ServerCertVerifier for FingerprintVerifier {
         Ok(HandshakeSignatureValid::assertion())
     }
 
+    #[allow(deprecated)]
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         rustls::crypto::ring::default_provider()
             .signature_verification_algorithms
