@@ -807,6 +807,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
+name = "derive-where"
+version = "1.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e2b94854e8576378ccda7c8de8a66ed8b4e8acbd2c50ec3418ea6c8aaf4b567"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1972,19 +1983,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ac227029a6127f3474b4fb61cbf2d3dddbe9424ad50c24fada68b633687a532"
 dependencies = [
  "fastrand",
- "nfs3_types",
+ "nfs3_types 0.5.3",
  "tokio",
 ]
 
 [[package]]
 name = "nfs3_macros"
-version = "0.5.0"
+version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06d8fb377e6efeb91911a8ed962a69615535e167e675025a2be8fa109751426a"
+checksum = "0c65db184648a6ca6b3512baea5c372e0496f0af93473231b745563200926ca6"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "nfs3_macros"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "484f11d2f28e3a0da312c2da80eae8a475ee3c7d7ac3b5885dc1497761c980e1"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1995,18 +2017,29 @@ checksum = "96d135ac708765b71461a1465cf4a25f009a44d33d9d15ab07e0c00d446d4a0c"
 dependencies = [
  "anyhow",
  "filetime",
- "nfs3_types",
+ "nfs3_types 0.5.3",
  "tokio",
  "tracing",
 ]
 
 [[package]]
 name = "nfs3_types"
-version = "0.5.2"
+version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5d5ab1a9fdfeab2f03b36b6300dea4ea3806e6a057cb479628b41d65e356b94"
+checksum = "252b9bcc45b1f8fa853c7358243e6cdc24473b3eb877b65da87e7daf75003bf9"
 dependencies = [
- "nfs3_macros",
+ "nfs3_macros 0.5.1",
+]
+
+[[package]]
+name = "nfs3_types"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2693473758aa90eb8f2dd2ff4e81836849dabaf67457bc80f1397efcc97f1735"
+dependencies = [
+ "bytes",
+ "derive-where",
+ "nfs3_macros 0.6.0",
 ]
 
 [[package]]
@@ -2962,7 +2995,7 @@ dependencies = [
  "libc",
  "nfs3_client",
  "nfs3_server",
- "nfs3_types",
+ "nfs3_types 0.6.0",
  "rcgen",
  "ring",
  "rustls",
