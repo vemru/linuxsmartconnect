@@ -26,9 +26,10 @@
 //! home can never be traversed, read, trashed or thumbnailed through this server.
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -115,6 +116,8 @@ pub struct LocalFs {
     show_hidden: bool,
     /// Recent tree-walk results per category (the phone pages through them with offset/limit).
     walks: Arc<Mutex<HashMap<u32, CachedWalk>>>,
+    /// Sorted direct-child names by directory, reused while the directory entry list is unchanged.
+    folder_walks: Arc<Mutex<FolderCache>>,
     /// Thumbnails already made, by file and modification time (the phone re-asks while scrolling).
     thumbs: Arc<Mutex<HashMap<ThumbKey, Arc<Vec<u8>>>>>,
 }
@@ -124,6 +127,40 @@ type ThumbKey = (PathBuf, u64);
 
 /// A tree walk's result and when it was made.
 type CachedWalk = (Instant, Arc<Vec<CategoryEntry>>);
+
+#[derive(Clone, Hash, Eq, PartialEq)]
+struct FolderCacheKey {
+    dir: PathBuf,
+    show_hidden: bool,
+}
+
+#[derive(Default)]
+struct FolderCache {
+    entries: HashMap<FolderCacheKey, CachedFolder>,
+    entry_count: usize,
+}
+
+struct CachedFolder {
+    signature: FolderSignature,
+    scanned: Instant,
+    last_used: Instant,
+    entries: Arc<Vec<FolderCandidate>>,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct FolderSignature {
+    modified: i64,
+    modified_nanos: i64,
+    changed: i64,
+    changed_nanos: i64,
+    inode: u64,
+    device: u64,
+}
+
+struct FolderCandidate {
+    file_name: OsString,
+    is_dir: bool,
+}
 
 /// Whether `name` is a hidden (dot) entry. `.` and `..` are navigation, not entries.
 fn is_hidden(name: &[u8]) -> bool {
@@ -153,6 +190,7 @@ impl LocalFs {
             })),
             show_hidden: false,
             walks: Arc::default(),
+            folder_walks: Arc::default(),
             thumbs: Arc::default(),
         })
     }
@@ -385,6 +423,12 @@ const WALK_MAX_ENTRIES: usize = 200_000;
 const WALK_MAX_DEPTH: usize = 16;
 /// How long a tree walk is reused while the phone pages through it.
 const WALK_CACHE_FOR: Duration = Duration::from_secs(30);
+/// Keep folder-list caching bounded even when the phone browses many large directories.
+const FOLDER_CACHE_DIRS: usize = 32;
+/// Limit staleness on filesystems with coarse directory timestamps even during repeated reads.
+const FOLDER_CACHE_FOR: Duration = Duration::from_secs(5);
+const FOLDER_CACHE_ENTRIES_PER_DIR: usize = 10_000;
+const FOLDER_CACHE_ENTRIES_TOTAL: usize = 50_000;
 
 /// One entry of a category listing.
 #[derive(Clone, Debug, PartialEq)]
@@ -466,36 +510,199 @@ impl LocalFs {
         offset: u32,
         limit: u32,
     ) -> Result<Vec<CategoryEntry>, nfsstat3> {
-        let all = if cat == category::FOLDER {
-            Arc::new(self.folder(&self.path_of(dir_id)?)?)
+        if cat == category::FOLDER {
+            self.folder_page(&self.path_of(dir_id)?, offset, limit)
         } else {
-            self.walk_cached(cat)
-        };
-        Ok(all
-            .iter()
-            .skip(offset as usize)
-            .take(limit as usize)
-            .cloned()
-            .collect())
+            let all = self.walk_cached(cat);
+            Ok(all
+                .iter()
+                .skip(offset as usize)
+                .take(limit as usize)
+                .cloned()
+                .collect())
+        }
     }
 
-    fn folder(&self, dir: &Path) -> Result<Vec<CategoryEntry>, nfsstat3> {
+    fn folder_page(
+        &self,
+        dir: &Path,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<CategoryEntry>, nfsstat3> {
+        if limit == 0 {
+            self.directory_signature(dir)?;
+            return Ok(Vec::new());
+        }
+        let offset = offset as usize;
+        let limit = limit as usize;
+
+        // A changed child (including one replaced by a symlink) invalidates the cached sort order.
+        // Retry once so the current page reflects the new folder state.
+        for attempt in 0..2 {
+            let (candidates, signature) = self.folder_candidates(dir)?;
+            let mut out = Vec::with_capacity(limit.min(candidates.len().saturating_sub(offset)));
+            let mut stale = false;
+            for candidate in candidates.iter().skip(offset).take(limit) {
+                let path = dir.join(&candidate.file_name);
+                let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                    stale = true;
+                    continue;
+                };
+                let file_type = meta.file_type();
+                if file_type.is_symlink()
+                    || !(meta.is_dir() || meta.is_file())
+                    || meta.is_dir() != candidate.is_dir
+                {
+                    stale = true;
+                    continue;
+                }
+                out.push(self.entry(path, &meta));
+            }
+            if self.directory_signature(dir)? != signature {
+                stale = true;
+            }
+            if stale {
+                self.invalidate_folder(dir);
+                if attempt == 0 {
+                    continue;
+                }
+            }
+            return Ok(out);
+        }
+        unreachable!("folder listing makes at most two attempts")
+    }
+
+    fn directory_signature(&self, dir: &Path) -> Result<FolderSignature, nfsstat3> {
+        let meta = std::fs::symlink_metadata(dir).map_err(|_| nfsstat3::NFS3ERR_NOTDIR)?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err(nfsstat3::NFS3ERR_NOTDIR);
+        }
+        Ok(FolderSignature {
+            modified: meta.mtime(),
+            modified_nanos: meta.mtime_nsec(),
+            changed: meta.ctime(),
+            changed_nanos: meta.ctime_nsec(),
+            inode: meta.ino(),
+            device: meta.dev(),
+        })
+    }
+
+    fn folder_candidates(
+        &self,
+        dir: &Path,
+    ) -> Result<(Arc<Vec<FolderCandidate>>, FolderSignature), nfsstat3> {
+        let key = FolderCacheKey {
+            dir: dir.to_path_buf(),
+            show_hidden: self.show_hidden,
+        };
+
+        let before = self.directory_signature(dir)?;
+        {
+            let mut cache = self.folder_walks.lock().unwrap();
+            if let Some(cached) = cache.entries.get_mut(&key)
+                && cached.signature == before
+                && cached.scanned.elapsed() < FOLDER_CACHE_FOR
+            {
+                cached.last_used = Instant::now();
+                return Ok((cached.entries.clone(), before));
+            }
+            if let Some(stale) = cache.entries.remove(&key) {
+                cache.entry_count -= stale.entries.len();
+            }
+        }
+
         let rd = std::fs::read_dir(dir).map_err(|_| nfsstat3::NFS3ERR_NOTDIR)?;
-        let mut out: Vec<CategoryEntry> = rd
-            .filter_map(Result::ok)
-            .filter(|e| self.visible(e.file_name().as_bytes()))
-            .filter_map(|e| {
-                let path = e.path();
-                let meta = std::fs::symlink_metadata(&path).ok()?;
-                (meta.is_dir() || meta.is_file()).then(|| self.entry(path, &meta))
-            })
-            .collect();
-        out.sort_by(|a, b| {
-            (b.kind == kind::FOLDER)
-                .cmp(&(a.kind == kind::FOLDER))
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        let mut entries = Vec::new();
+        let mut complete = true;
+        for entry in rd {
+            let Ok(entry) = entry else {
+                complete = false;
+                continue;
+            };
+            let file_name = entry.file_name();
+            if !self.visible(file_name.as_bytes()) {
+                continue;
+            }
+            let Ok(file_type) = entry.file_type() else {
+                complete = false;
+                continue;
+            };
+            let is_dir = file_type.is_dir();
+            if is_dir || file_type.is_file() {
+                entries.push(FolderCandidate { file_name, is_dir });
+            }
+        }
+        // Compute each sort key once, then discard it before caching the sorted names.
+        entries.sort_by_cached_key(|entry| {
+            (
+                !entry.is_dir,
+                entry.file_name.to_string_lossy().to_lowercase(),
+            )
         });
-        Ok(out)
+        let entries = Arc::new(entries);
+        if complete
+            && entries.len() <= FOLDER_CACHE_ENTRIES_PER_DIR
+            && before == self.directory_signature(dir)?
+        {
+            self.cache_folder(key, before, entries.clone());
+        }
+        // folder_page rechecks this signature after collecting metadata and retries a stale page.
+        Ok((entries, before))
+    }
+
+    fn cache_folder(
+        &self,
+        key: FolderCacheKey,
+        signature: FolderSignature,
+        entries: Arc<Vec<FolderCandidate>>,
+    ) {
+        let count = entries.len();
+        let mut cache = self.folder_walks.lock().unwrap();
+        if let Some(previous) = cache.entries.remove(&key) {
+            cache.entry_count -= previous.entries.len();
+        }
+        while cache.entries.len() >= FOLDER_CACHE_DIRS
+            || cache.entry_count.saturating_add(count) > FOLDER_CACHE_ENTRIES_TOTAL
+        {
+            let Some(oldest) = cache
+                .entries
+                .iter()
+                .min_by_key(|(_, cached)| cached.last_used)
+                .map(|(key, _)| key)
+                .cloned()
+            else {
+                break;
+            };
+            if let Some(previous) = cache.entries.remove(&oldest) {
+                cache.entry_count -= previous.entries.len();
+            }
+        }
+        let now = Instant::now();
+        cache.entry_count += count;
+        cache.entries.insert(
+            key,
+            CachedFolder {
+                signature,
+                scanned: now,
+                last_used: now,
+                entries,
+            },
+        );
+    }
+
+    fn invalidate_folder(&self, dir: &Path) {
+        let mut cache = self.folder_walks.lock().unwrap();
+        let keys: Vec<_> = cache
+            .entries
+            .keys()
+            .filter(|key| key.dir == dir)
+            .cloned()
+            .collect();
+        for key in keys {
+            if let Some(previous) = cache.entries.remove(&key) {
+                cache.entry_count -= previous.entries.len();
+            }
+        }
     }
 
     fn walk_cached(&self, cat: u32) -> Arc<Vec<CategoryEntry>> {
@@ -710,6 +917,9 @@ impl LocalFs {
             })
             .collect();
         self.walks.lock().unwrap().clear(); // the category searches are stale now
+        let mut folder_cache = self.folder_walks.lock().unwrap();
+        folder_cache.entries.clear();
+        folder_cache.entry_count = 0;
         results
     }
 
@@ -886,9 +1096,52 @@ mod tests {
                 .all(|e| !e.path.contains("/."))
         );
 
-        let fs = LocalFs::new(dir.clone()).unwrap().show_hidden(true);
-        assert!(fs.lookup(&fs.root_dir(), &fname(".ssh")).await.is_ok());
+        let shown = fs.clone().show_hidden(true);
+        assert!(
+            shown
+                .lookup(&shown.root_dir(), &fname(".ssh"))
+                .await
+                .is_ok()
+        );
+        let shown_names: Vec<_> = shown
+            .category(ROOT_ID, category::FOLDER, 0, 100)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect();
+        assert_eq!(shown_names, [".ssh", "visible.txt"]);
+        assert_eq!(
+            fs.category(ROOT_ID, category::FOLDER, 0, 100)
+                .unwrap()
+                .len(),
+            1,
+            "the hidden-entry cache must not leak into the default view"
+        );
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Run with --ignored --nocapture on a quiet system to compare full page walks.
+    #[test]
+    #[ignore = "creates 5000 temporary files for the directory benchmark"]
+    fn benchmark_folder_pages() {
+        let dir = tempdir();
+        for i in (0..5000).rev() {
+            std::fs::write(dir.join(format!("photo-{i:04}.jpg")), []).unwrap();
+        }
+        for _ in 0..7 {
+            let fs = LocalFs::new(dir.clone()).unwrap();
+            let start = std::time::Instant::now();
+            for offset in (0..5000).step_by(100) {
+                let page = fs.category(ROOT_ID, category::FOLDER, offset, 100).unwrap();
+                assert_eq!(page.len(), 100);
+                assert_eq!(page[0].name, format!("photo-{offset:04}.jpg"));
+            }
+            println!(
+                "folder_walk_ms={:.3}",
+                start.elapsed().as_secs_f64() * 1000.0
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1103,6 +1356,63 @@ mod tests {
             Err(nfsstat3::NFS3ERR_STALE)
         ));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn folder_cache_expires_even_if_the_signature_and_last_use_are_current() {
+        let dir = tempdir();
+        std::fs::write(dir.join("file.txt"), b"text").unwrap();
+        let fs = LocalFs::new(dir.clone()).unwrap();
+        let first = fs.folder_candidates(&fs.root).unwrap().0;
+        {
+            let mut cache = fs.folder_walks.lock().unwrap();
+            let cached = cache.entries.values_mut().next().unwrap();
+            cached.scanned -= FOLDER_CACHE_FOR;
+        }
+        let refreshed = fs.folder_candidates(&fs.root).unwrap().0;
+        assert!(!Arc::ptr_eq(&first, &refreshed));
+        assert_eq!(refreshed.len(), 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn folder_cache_reuses_order_but_refreshes_metadata_and_skips_replaced_symlinks() {
+        let dir = tempdir();
+        let outside = tempdir();
+        std::fs::write(dir.join("z.txt"), b"z").unwrap();
+        std::fs::write(dir.join("A.txt"), b"a").unwrap();
+        std::fs::write(outside.join("secret.txt"), b"secret").unwrap();
+        let fs = LocalFs::new(dir.clone()).unwrap();
+
+        let initial = fs.category(ROOT_ID, category::FOLDER, 0, 10).unwrap();
+        assert_eq!(
+            initial
+                .iter()
+                .map(|entry| entry.name.as_str())
+                .collect::<Vec<_>>(),
+            ["A.txt", "z.txt"]
+        );
+        let first = fs.folder_candidates(&fs.root).unwrap().0;
+        let second = fs.folder_candidates(&fs.root).unwrap().0;
+        assert!(Arc::ptr_eq(&first, &second), "the sorted list is reused");
+
+        // Entry metadata stays live even while its parent directory's sorted list is cached.
+        std::fs::write(dir.join("A.txt"), b"updated").unwrap();
+        assert_eq!(
+            fs.category(ROOT_ID, category::FOLDER, 0, 10).unwrap()[0].size,
+            7
+        );
+
+        // Replacing a listed file with a symlink invalidates the directory signature and keeps
+        // the symlink out of the phone's view.
+        std::fs::remove_file(dir.join("z.txt")).unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.txt"), dir.join("z.txt")).unwrap();
+        let after_replace = fs.category(ROOT_ID, category::FOLDER, 0, 10).unwrap();
+        assert_eq!(after_replace.len(), 1);
+        assert_eq!(after_replace[0].name, "A.txt");
+
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(&outside).ok();
     }
 
     #[tokio::test]
