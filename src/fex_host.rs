@@ -92,9 +92,7 @@ where
         return Ok(());
     }
     if target.starts_with("/download") {
-        stream
-            .write_all(&server::download_response(registry, target))
-            .await?;
+        server::write_download(registry, target, &mut stream).await?;
         stream.shutdown().await.ok();
         return Ok(());
     }

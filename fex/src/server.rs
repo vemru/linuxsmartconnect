@@ -17,7 +17,7 @@
 //!
 //! This module only knows the protocol: the caller owns the listener and TLS (the daemon serves these
 //! routes on its existing port) and routes `/websocket` to [`serve_websocket`] and `/download` to
-//! [`download_response`]. A [`Registry`] holds the offered transfers until they finish or expire.
+//! [`write_download`]. A [`Registry`] holds the offered transfers until they finish or expire.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use rand::TryRng;
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tracing::debug;
@@ -63,10 +63,30 @@ pub struct Transfer {
     claimed: Mutex<bool>,
 }
 
+impl Transfer {
+    /// Unclaimed offers expire, but a receiver that has claimed an offer gets the full transfer
+    /// timeout to fetch the ZIP and report its result.
+    fn is_live(&self) -> bool {
+        self.created.elapsed() < OFFER_TTL || *self.claimed.lock().unwrap()
+    }
+}
+
 /// The transfers on offer.
 #[derive(Debug, Default)]
 pub struct Registry {
     offers: Mutex<Vec<Arc<Transfer>>>,
+}
+
+/// Remove the offer when the exchange finishes or the WebSocket task is cancelled.
+struct Claim<'a> {
+    registry: &'a Registry,
+    transfer: Arc<Transfer>,
+}
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        self.registry.remove(&self.transfer.task_id);
+    }
 }
 
 /// A fresh hex id from the OS CSPRNG (task ids and tokens). The phone sees the id, and the token
@@ -146,45 +166,47 @@ impl Registry {
             claimed: Mutex::new(false),
         });
         let mut offers = self.offers.lock().unwrap();
-        offers.retain(|o| o.created.elapsed() < OFFER_TTL);
+        offers.retain(|o| o.is_live());
         offers.push(t.clone());
         t
     }
 
     /// The newest unclaimed offer, claimed for a new `/websocket` (which carries no task id).
-    fn claim_newest(&self) -> Option<Arc<Transfer>> {
-        let offers = self.offers.lock().unwrap();
+    fn claim_newest(&self) -> Option<Claim<'_>> {
+        let mut offers = self.offers.lock().unwrap();
+        offers.retain(|o| o.is_live());
         offers
             .iter()
             .rev()
-            .filter(|o| o.created.elapsed() < OFFER_TTL)
             .find(|o| {
                 let mut claimed = o.claimed.lock().unwrap();
                 !std::mem::replace(&mut *claimed, true)
             })
             .cloned()
+            .map(|transfer| Claim {
+                registry: self,
+                transfer,
+            })
     }
 
     fn find(&self, task_id: &str) -> Option<Arc<Transfer>> {
-        self.offers
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|o| o.task_id == task_id)
-            .cloned()
+        let mut offers = self.offers.lock().unwrap();
+        offers.retain(|o| o.is_live());
+        offers.iter().find(|o| o.task_id == task_id).cloned()
     }
 
     fn remove(&self, task_id: &str) {
-        self.offers.lock().unwrap().retain(|o| o.task_id != task_id);
+        self.offers
+            .lock()
+            .unwrap()
+            .retain(|o| o.task_id != task_id && o.is_live());
     }
 
     /// Whether any offer is waiting (callers only route fex paths while one is).
     pub fn has_offers(&self) -> bool {
-        self.offers
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|o| o.created.elapsed() < OFFER_TTL)
+        let mut offers = self.offers.lock().unwrap();
+        offers.retain(|o| o.is_live());
+        !offers.is_empty()
     }
 }
 
@@ -194,13 +216,13 @@ pub async fn serve_websocket<S>(mut ws: WebSocketStream<S>, registry: &Registry)
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let Some(t) = registry.claim_newest() else {
-        let _ = ws.close(None).await;
+    let Some(claim) = registry.claim_newest() else {
+        let _ = tokio::time::timeout(STEP_TIMEOUT, ws.close(None)).await;
         bail!("a fex WebSocket arrived with nothing on offer");
     };
-    let result = run_exchange(&mut ws, &t).await;
-    let _ = ws.close(None).await;
-    registry.remove(&t.task_id);
+    let result = run_exchange(&mut ws, &claim.transfer).await;
+    drop(claim);
+    let _ = tokio::time::timeout(STEP_TIMEOUT, ws.close(None)).await;
     result
 }
 
@@ -267,8 +289,9 @@ async fn send<S: AsyncRead + AsyncWrite + Unpin>(
     f: &Frame,
 ) -> Result<()> {
     debug!(kind = ?f.kind, name = ?f.name, id = %f.id, "fex: ->");
-    ws.send(Message::text(f.to_string()))
+    tokio::time::timeout(STEP_TIMEOUT, ws.send(Message::text(f.to_string())))
         .await
+        .context("fex WebSocket write timed out")?
         .context("writing the fex WebSocket")
 }
 
@@ -318,6 +341,32 @@ async fn wait_ack<S: AsyncRead + AsyncWrite + Unpin>(
 /// present must match; the phone may omit it (it builds the URL itself), and the caller has
 /// already checked that the peer is the connected phone.
 pub fn download_response(registry: &Registry, target: &str) -> Vec<u8> {
+    let (mut response, transfer) = prepare_download(registry, target);
+    if let Some(transfer) = transfer {
+        response.extend_from_slice(&transfer.zip);
+    }
+    response
+}
+
+/// Write the same response as [`download_response`] without a second copy of the ZIP.
+pub async fn write_download<W: AsyncWrite + Unpin>(
+    registry: &Registry,
+    target: &str,
+    writer: &mut W,
+) -> std::io::Result<()> {
+    let (response, transfer) = prepare_download(registry, target);
+    tokio::time::timeout(TRANSFER_TIMEOUT, async {
+        writer.write_all(&response).await?;
+        if let Some(transfer) = transfer {
+            writer.write_all(&transfer.zip).await?;
+        }
+        Ok(())
+    })
+    .await?
+}
+
+/// Return either a complete error response or a header and a reference to the ZIP.
+fn prepare_download(registry: &Registry, target: &str) -> (Vec<u8>, Option<Arc<Transfer>>) {
     let query = target.split_once('?').map(|(_, q)| q).unwrap_or_default();
     let task = query
         .split('&')
@@ -334,22 +383,24 @@ pub fn download_response(registry: &Registry, target: &str) -> Vec<u8> {
                     bytes = t.zip.len(),
                     "fex: the phone is downloading our offer"
                 );
-                let mut out = format!(
+                let header = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: {}\r\nAccept-Ranges: none\r\nConnection: close\r\n\r\n",
                     t.zip.len()
                 )
                 .into_bytes();
-                out.extend_from_slice(&t.zip);
-                out
+                (header, Some(t))
             } else {
                 debug!("fex: rejecting a download with a wrong token");
-                forbidden()
+                (forbidden(), None)
             }
         }
         None => {
             let body = format!("download -> taskId {task} does not exist!");
-            format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
-                .into_bytes()
+            (
+                format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                    .into_bytes(),
+                None,
+            )
         }
     }
 }
@@ -372,6 +423,22 @@ mod tests {
             data: b"\x89PNG\r\n\x1a\nfake".to_vec(),
             dir: false,
         }
+    }
+
+    fn old_offer(registry: &Registry, claimed: bool) -> Arc<Transfer> {
+        let current = registry.offer(&[png()], "", "");
+        let old = Arc::new(Transfer {
+            task_id: current.task_id.clone(),
+            token: current.token.clone(),
+            zip: current.zip.clone(),
+            request: current.request.clone(),
+            created: Instant::now() - OFFER_TTL - Duration::from_secs(1),
+            claimed: Mutex::new(claimed),
+        });
+        let mut offers = registry.offers.lock().unwrap();
+        offers.clear();
+        offers.push(old.clone());
+        old
     }
 
     #[test]
@@ -469,6 +536,65 @@ mod tests {
             resp.ends_with(&t.zip),
             "the zip must be served when token is omitted by the phone"
         );
+    }
+
+    #[test]
+    fn an_unclaimed_offer_expires_and_is_removed() {
+        let registry = Registry::default();
+        let t = old_offer(&registry, false);
+        assert!(registry.claim_newest().is_none());
+        let response = download_response(&registry, &format!("/download?taskId={}", t.task_id));
+        assert!(String::from_utf8_lossy(&response).ends_with("does not exist!"));
+        assert!(!registry.has_offers());
+    }
+
+    #[test]
+    fn a_claimed_offer_remains_downloadable_past_the_offer_ttl() {
+        let registry = Registry::default();
+        let t = old_offer(&registry, true);
+        let response = download_response(
+            &registry,
+            &format!("/download?taskId={}&token={}", t.task_id, t.token),
+        );
+        assert!(response.ends_with(&t.zip));
+    }
+
+    #[tokio::test]
+    async fn a_large_download_matches_the_buffered_response() {
+        let registry = Registry::default();
+        let mut file = png();
+        file.data.resize(512 * 1024, 123);
+        let t = registry.offer(&[file], "", "");
+        let target = format!("/download?taskId={}&token={}", t.task_id, t.token);
+        let mut response = Vec::new();
+        write_download(&registry, &target, &mut response)
+            .await
+            .unwrap();
+        assert!(response.ends_with(&t.zip));
+        assert_eq!(response, download_response(&registry, &target));
+    }
+
+    #[tokio::test]
+    async fn cancelling_an_exchange_releases_the_claimed_zip() {
+        let registry = Arc::new(Registry::default());
+        let offer = Arc::downgrade(&registry.offer(&[png()], "", ""));
+        let (a, b) = tokio::io::duplex(4096);
+        let server = {
+            let registry = registry.clone();
+            tokio::spawn(async move {
+                let ws = tokio_tungstenite::accept_async(a).await.unwrap();
+                serve_websocket(ws, &registry).await
+            })
+        };
+        let (mut ws, _) = tokio_tungstenite::client_async("ws://pc/websocket", b)
+            .await
+            .unwrap();
+        // The first frame proves the WebSocket has acquired the claim.
+        assert!(ws.next().await.unwrap().unwrap().is_text());
+        server.abort();
+        assert!(server.await.unwrap_err().is_cancelled());
+        assert!(!registry.has_offers());
+        assert!(offer.upgrade().is_none());
     }
 
     /// The whole exchange against our own client code's frame handling, over an in-memory pipe.

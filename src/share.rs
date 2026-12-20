@@ -262,7 +262,8 @@ pub struct ShareManager<D: Desktop> {
     ttl: Duration,
     pending: Mutex<Option<Pending>>,
     rate: Mutex<RateLimiter>,
-    last_offer: Mutex<Option<(String, Instant)>>,
+    last_offer: Mutex<HashMap<String, Instant>>,
+    incoming: std::sync::OnceLock<tokio::sync::mpsc::Sender<(Incoming, IpAddr)>>,
     next_token: AtomicU64,
     timeline: std::sync::OnceLock<Arc<crate::timeline::TimelineStore>>,
 }
@@ -280,6 +281,7 @@ impl<D: Desktop> ShareManager<D> {
             pending: Mutex::default(),
             rate: Mutex::default(),
             last_offer: Mutex::default(),
+            incoming: std::sync::OnceLock::new(),
             next_token: AtomicU64::new(1),
             timeline: std::sync::OnceLock::new(),
         })
@@ -331,9 +333,36 @@ impl<D: Desktop> ShareManager<D> {
             );
             return;
         }
+        // One FIFO worker preserves the order of accepted shares, including auto-save.
+        // Never pause the phone's WebSocket pump for a slow download or D-Bus call.
+        let queue = self.incoming.get_or_init(|| {
+            let (tx, mut rx) = tokio::sync::mpsc::channel(12);
+            let weak = Arc::downgrade(self);
+            tokio::spawn(async move {
+                while let Some((share, peer)) = rx.recv().await {
+                    let Some(manager) = weak.upgrade() else { break };
+                    manager.process_share(share, peer).await;
+                }
+            });
+            tx
+        });
+        if let Incoming::File(file) = &incoming
+            && !self.accept_offer(file)
+        {
+            return;
+        }
+        if queue.try_send((incoming, phone)).is_err() {
+            warn!(
+                service_id,
+                "sharing: incoming share queue is full or closed"
+            );
+        }
+    }
+
+    async fn process_share(self: &Arc<Self>, incoming: Incoming, phone: IpAddr) {
         match incoming {
             Incoming::Link(uri) => {
-                info!(%uri, "sharing: phone sent a link");
+                info!("sharing: phone sent a link");
                 self.present(Content::Link { uri }).await;
             }
             Incoming::Text(text) => {
@@ -341,9 +370,6 @@ impl<D: Desktop> ShareManager<D> {
                 self.present(Content::Text { text }).await;
             }
             Incoming::File(file) => {
-                if !self.accept_offer(&file) {
-                    return;
-                }
                 info!(name = %file.name, port = file.port, "sharing: phone offered a file; pulling it");
                 self.clone().receive_file(file, phone).await;
             }
@@ -356,15 +382,14 @@ impl<D: Desktop> ShareManager<D> {
             .key
             .clone()
             .unwrap_or_else(|| format!("{}:{}", file.port, file.fingerprint));
+        let now = Instant::now();
         let mut last = self.last_offer.lock().unwrap();
-        if let Some((seen, at)) = last.as_ref()
-            && *seen == key
-            && at.elapsed() < Duration::from_secs(60)
-        {
+        last.retain(|_, at| now.duration_since(*at) < Duration::from_secs(60));
+        if last.contains_key(&key) {
             debug!(%key, "sharing: ignoring a duplicate file offer");
             return false;
         }
-        *last = Some((key, Instant::now()));
+        last.insert(key, now);
         true
     }
 
@@ -381,8 +406,19 @@ impl<D: Desktop> ShareManager<D> {
         )
         .await;
         let result = match pulled {
-            Ok(Ok(pulled)) => smartconnect_fex::zip::read_all(&pulled.archive)
-                .and_then(|entries| stage_entries(&self.staging_root, entries, &file.name)),
+            Ok(Ok(pulled)) => {
+                let root = self.staging_root.clone();
+                let hint = file.name.clone();
+                match tokio::task::spawn_blocking(move || {
+                    smartconnect_fex::zip::read_all(&pulled.archive)
+                        .and_then(|entries| stage_entries(&root, entries, &hint))
+                })
+                .await
+                {
+                    Ok(result) => result,
+                    Err(e) => Err(anyhow!("file staging worker failed: {e}")),
+                }
+            }
             Ok(Err(e)) => Err(e),
             Err(_) => Err(anyhow!(
                 "the phone did not finish the transfer in {} s",
@@ -1678,6 +1714,19 @@ mod tests {
         }
     }
 
+    async fn wait_for_popups(fake: &FakeDesktop, count: usize) {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if fake.popups().len() >= count {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("share popup did not arrive before the deadline");
+    }
+
     impl Desktop for FakeDesktop {
         async fn notify(&self, popup: Popup) -> Result<u32> {
             if self.fail_notify.load(Ordering::SeqCst) {
@@ -1839,6 +1888,26 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_offers_remain_deduplicated_across_other_offers() {
+        let dir = TestDir::new("offer-dedup");
+        let manager = ShareManager::new(Arc::new(FakeDesktop::default()), dir.0.join("shares"));
+        let offer = FileShare {
+            name: "a.txt".into(),
+            port: 50001,
+            fingerprint: "fingerprint-a".into(),
+            token: "token-a".into(),
+            key: Some("request-a".into()),
+        };
+        let other = FileShare {
+            key: Some("request-b".into()),
+            ..offer.clone()
+        };
+        assert!(manager.accept_offer(&offer));
+        assert!(manager.accept_offer(&other));
+        assert!(!manager.accept_offer(&offer));
+    }
+
+    #[test]
     fn size_is_human_readable() {
         assert_eq!(format_size(12), "12 B");
         assert_eq!(format_size(1536), "1.5 KB");
@@ -1980,6 +2049,7 @@ mod tests {
             )
             .await;
 
+        wait_for_popups(&fake, 1).await;
         let popups = fake.popups();
         assert_eq!(popups.len(), 1);
         assert_eq!(popups[0].kind, PopupKind::Link);
@@ -2011,6 +2081,7 @@ mod tests {
                 "127.0.0.1".parse().unwrap(),
             )
             .await;
+        wait_for_popups(&fake, 1).await;
         let popups = fake.popups();
         assert_eq!(popups[0].kind, PopupKind::Text);
         assert_eq!(
@@ -2035,6 +2106,7 @@ mod tests {
                 "127.0.0.1".parse().unwrap(),
             )
             .await;
+        wait_for_popups(&fake, 1).await;
         manager.handle_action(101, "default").await;
         assert_eq!(
             fake.opened_uris.lock().unwrap().as_slice(),
@@ -2042,6 +2114,44 @@ mod tests {
         );
         assert_eq!(fake.closed.lock().unwrap().as_slice(), [101]);
         assert!(manager.pending.lock().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_stalled_file_pull_does_not_hold_the_frame_handler() {
+        let dir = TestDir::new("stalled-pull");
+        let fake = Arc::new(FakeDesktop::default());
+        let manager = ShareManager::new(fake.clone(), dir.0.join("shares"));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (accepted_tx, accepted_rx) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (_stream, _) = listener.accept().await.unwrap();
+            let _ = accepted_tx.send(());
+            std::future::pending::<()>().await;
+        });
+
+        tokio::time::timeout(
+            Duration::from_millis(250),
+            manager.on_frame(
+                SERVICE_FILE_EX,
+                &json!({
+                    "port": port,
+                    "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+                    "token": "test-token",
+                    "requestId": "stalled-file",
+                    "fileName": "slow.txt"
+                }),
+                "127.0.0.1".parse().unwrap(),
+            ),
+        )
+        .await
+        .expect("incoming file work blocked the caller");
+        tokio::time::timeout(Duration::from_secs(1), accepted_rx)
+            .await
+            .expect("file worker did not start connecting")
+            .expect("file worker stopped before connecting");
+        assert!(fake.popups().is_empty());
+        server.abort();
     }
 
     #[tokio::test]
