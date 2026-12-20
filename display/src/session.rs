@@ -10,13 +10,14 @@
 //! The phone is the WebRTC offerer (recvonly audio+video + SCTP); this process answers and SENDS
 //! H.264 (and, with `--audio`, Opus).
 
+use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Read, Seek, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -109,20 +110,21 @@ enum Ev {
     DaemonGone,
 }
 
-fn watch(tx: mpsc::Sender<Ev>) -> Result<()> {
+fn watch(tx: async_channel::Sender<Ev>) -> Result<()> {
     let watch = UnixStream::connect(socket_path()).context("is smartconnectd running?")?;
     (&watch)
         .write_all(format!("{}\n", json!({ "cmd": "watch", "services": [SERVICE] })).as_bytes())?;
     std::thread::spawn(move || {
         for line in BufReader::new(watch).lines().map_while(Result::ok) {
-            if let Ok(v) = serde_json::from_str::<Value>(&line)
+            if let Ok(mut v) = serde_json::from_str::<Value>(&line)
                 && v.get("service").and_then(Value::as_i64) == Some(SERVICE)
+                && tx.send_blocking(Ev::Phone(v["data"].take())).is_err()
             {
-                let _ = tx.send(Ev::Phone(v["data"].clone()));
+                return;
             }
         }
         eprintln!("daemon closed the watch stream");
-        let _ = tx.send(Ev::DaemonGone);
+        let _ = tx.send_blocking(Ev::DaemonGone);
     });
     Ok(())
 }
@@ -1439,7 +1441,7 @@ impl App {
         }
     }
 
-    /// Runs from the main loop's poll timer.
+    /// Check each deadline after a burst of messages or a timeout.
     fn tick(&mut self) {
         self.follow_placement();
         if self.rotate_at.is_some_and(|t| Instant::now() >= t) {
@@ -1455,6 +1457,10 @@ impl App {
                 eprintln!("rotation: {e:#}");
             }
         }
+    }
+
+    fn next_tick_delay(&self, now: Instant) -> Option<Duration> {
+        maintenance_delay(now, self.share, self.placement.1, self.rotate_at)
     }
 
     fn on_phone(&mut self, msg: &Value) -> Result<()> {
@@ -1566,6 +1572,66 @@ impl App {
     }
 }
 
+/// Only extended displays have a placement file. Mirroring can sleep indefinitely
+/// between messages unless a rotation is pending (test pattern mode).
+fn maintenance_delay(
+    now: Instant,
+    share: Share,
+    last_placement_check: Instant,
+    rotate_at: Option<Instant>,
+) -> Option<Duration> {
+    let placement = (share == Share::Extend).then(|| last_placement_check + Duration::from_secs(1));
+    placement
+        .into_iter()
+        .chain(rotate_at)
+        .min()
+        .map(|deadline| {
+            deadline
+                .saturating_duration_since(now)
+                .max(Duration::from_millis(1))
+        })
+}
+
+async fn drive_display(app: Rc<RefCell<App>>, rx: async_channel::Receiver<Ev>) {
+    const BATCH: usize = 32;
+    loop {
+        let delay = app.borrow().next_tick_delay(Instant::now());
+        let first = match delay {
+            Some(delay) => glib::future_with_timeout(delay, rx.recv()).await.ok(),
+            None => Some(rx.recv().await),
+        };
+        let mut count = 0;
+        {
+            let mut app = app.borrow_mut();
+            let events = first
+                .into_iter()
+                .map(|event| event.unwrap_or(Ev::DaemonGone))
+                .chain(std::iter::from_fn(|| rx.try_recv().ok()));
+            for ev in events.take(BATCH) {
+                count += 1;
+                match ev {
+                    Ev::DaemonGone => {
+                        app.quit("daemon went away");
+                        return;
+                    }
+                    Ev::Phone(msg) => {
+                        if let Err(e) = app.on_phone(&msg) {
+                            eprintln!("svc 202: {e:#}");
+                        }
+                    }
+                }
+                if !app.main_loop.is_running() {
+                    return;
+                }
+            }
+            app.tick();
+        }
+        if count == BATCH {
+            glib::timeout_future(Duration::ZERO).await;
+        }
+    }
+}
+
 /// A desktop notification (best effort): a phone-started session has no terminal to read.
 fn notify(summary: &str, body: &str) {
     let _ = std::process::Command::new("notify-send")
@@ -1603,11 +1669,11 @@ pub fn run() -> Result<()> {
     gst::init()?;
     let audio_src = if o.audio { prepare_audio() } else { None };
     let main_loop = glib::MainLoop::new(None, false);
-    let (tx, rx) = mpsc::channel::<Ev>();
-    watch(tx)?;
+    let (tx, rx) = async_channel::bounded(128);
+    watch(tx.clone())?;
     let d = Daemon::connect()?;
     let sid = (std::process::id() % 1000 + 1) as i32;
-    let app = std::rc::Rc::new(std::cell::RefCell::new(App {
+    let app = Rc::new(RefCell::new(App {
         d: d.clone(),
         o: o.clone(),
         sid,
@@ -1632,27 +1698,6 @@ pub fn run() -> Result<()> {
     if o.mode == Share::Mirror && o.test_pattern.is_none() {
         app.borrow_mut().ensure_source((1920, 1080))?;
     }
-    {
-        let app = app.clone();
-        glib::timeout_add_local(Duration::from_millis(15), move || {
-            let mut a = app.borrow_mut();
-            while let Ok(ev) = rx.try_recv() {
-                match ev {
-                    Ev::DaemonGone => {
-                        a.quit("daemon went away");
-                        return glib::ControlFlow::Break;
-                    }
-                    Ev::Phone(msg) => {
-                        if let Err(e) = a.on_phone(&msg) {
-                            eprintln!("svc 202: {e:#}");
-                        }
-                    }
-                }
-            }
-            a.tick();
-            glib::ControlFlow::Continue
-        });
-    }
     for signal in [2, 15] {
         let app = app.clone();
         glib::unix_signal_add_local(signal, move || {
@@ -1672,24 +1717,24 @@ pub fn run() -> Result<()> {
             Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))
         })
     {
-        let app = app.clone();
-        glib::timeout_add_local_once(Duration::from_secs(15), move || {
+        let tx = tx.clone();
+        glib::spawn_future_local(async move {
+            glib::timeout_future(Duration::from_secs(15)).await;
             println!("debug: simulating cmd 70 {w}x{h}");
             let msg = json!({ "cmd": 70, "data": json!({ "setWidth": w, "setHeight": h, "setAuto": 0 }).to_string() });
-            if let Err(e) = app.borrow_mut().on_phone(&msg) {
-                eprintln!("resize: {e:#}");
-            }
+            let _ = tx.send(Ev::Phone(msg)).await;
         });
     }
     if let Some(n) = std::env::var("SMARTCONNECT_DISPLAY_DEBUG_ROTATE")
         .ok()
         .and_then(|v| v.trim().parse::<i64>().ok())
     {
-        let app = app.clone();
-        glib::timeout_add_local_once(Duration::from_secs(15), move || {
+        let tx = tx.clone();
+        glib::spawn_future_local(async move {
+            glib::timeout_future(Duration::from_secs(15)).await;
             println!("debug: simulating cmd 7 setOrientation {n}");
             let msg = json!({ "cmd": 7, "data": json!({ "setOrientation": n }).to_string() });
-            let _ = app.borrow_mut().on_phone(&msg);
+            let _ = tx.send(Ev::Phone(msg)).await;
         });
     }
     println!(
@@ -1706,7 +1751,9 @@ pub fn run() -> Result<()> {
             ""
         }
     );
+    drop(tx);
     app.borrow_mut().connection_ready();
+    glib::spawn_future_local(drive_display(app, rx));
     main_loop.run();
     // Let the stop message reach the daemon before the socket closes.
     std::thread::sleep(Duration::from_millis(200));
@@ -1716,6 +1763,41 @@ pub fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn placement_check_waits_only_until_its_one_second_deadline() {
+        let now = Instant::now();
+        assert_eq!(
+            maintenance_delay(now, Share::Extend, now - Duration::from_millis(900), None),
+            Some(Duration::from_millis(100))
+        );
+    }
+
+    #[test]
+    fn rotation_deadline_preempts_placement_check() {
+        let now = Instant::now();
+        assert_eq!(
+            maintenance_delay(
+                now,
+                Share::Extend,
+                now - Duration::from_millis(100),
+                Some(now + Duration::from_millis(350))
+            ),
+            Some(Duration::from_millis(350))
+        );
+    }
+
+    #[test]
+    fn mirror_never_polls_an_expired_placement_deadline() {
+        let now = Instant::now();
+        let stale = now - Duration::from_secs(10);
+        assert_eq!(maintenance_delay(now, Share::Mirror, stale, None), None);
+        assert_eq!(
+            maintenance_delay(now, Share::Mirror, stale, Some(now + ROTATION_SETTLE)),
+            Some(ROTATION_SETTLE)
+        );
+    }
 
     const OFFER: &str = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:0\r\na=recvonly\r\na=rtpmap:111 opus/48000/2\r\n\
 m=video 9 UDP/TLS/RTP/SAVPF 96 97 102 108 39\r\na=mid:1\r\na=recvonly\r\n\

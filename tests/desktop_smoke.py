@@ -218,12 +218,18 @@ def main():
             env = dict(HOME=tmp, XDG_RUNTIME_DIR=tmp, PATH="/usr/bin:/bin",
                        LANG="C.UTF-8", GDK_BACKEND="x11", GSK_RENDERER="cairo",
                        GSETTINGS_BACKEND="memory", GTK_A11Y="none",
+                       GIO_USE_VFS="local", GIO_USE_VOLUME_MONITOR="unix",
                        SMARTCONNECT_SMARTCONNECTD_BIN="/usr/bin/false",
                        SMARTCONNECT_DISPLAY_BIN="/usr/bin/false",
                        SC_REPLAY_DIR=tmp)
             cmd = ["xvfb-run", "-a", "-s", "-screen 0 1120x840x24", "dbus-run-session",
                    "--", sys.executable, "-B", *sys.argv]
-            subprocess.run(cmd, env=env, check=True)
+            try:
+                subprocess.run(cmd, env=env, check=True)
+            finally:
+                # A D-Bus desktop portal can outlive its session by a few milliseconds.
+                # Let it release FUSE mounts before TemporaryDirectory traverses the home.
+                wait_for(lambda: tmp + "/" not in Path("/proc/self/mountinfo").read_text())
         return
     home = Path(os.environ["SC_REPLAY_DIR"])
     assert str(home) == os.environ["HOME"] == os.environ["XDG_RUNTIME_DIR"]

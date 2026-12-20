@@ -2914,6 +2914,7 @@ version = "0.4.0"
 dependencies = [
  "anyhow",
  "ashpd",
+ "async-channel",
  "gstreamer",
  "gstreamer-sdp",
  "gstreamer-webrtc",
@@ -3027,6 +3028,7 @@ name = "smartconnect-mirror"
 version = "0.4.0"
 dependencies = [
  "anyhow",
+ "async-channel",
  "base64",
  "gstreamer",
  "gstreamer-gl",

@@ -9,6 +9,7 @@ homepage = "https://github.com/vemru/linuxsmartconnect"
 
 [dependencies]
 anyhow = "1"
+async-channel = "2"
 base64 = "0.23.1"
 gst = { package = "gstreamer", version = "0.24" }
 gst-webrtc = { package = "gstreamer-webrtc", version = "0.24" }

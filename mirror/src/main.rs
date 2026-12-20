@@ -51,6 +51,8 @@ use keys::*;
 
 /// How often the host checks app windows for a new size (when resizing is enabled).
 const RESIZE_POLL: Duration = Duration::from_millis(250);
+const ACTIVE_TICK: Duration = Duration::from_millis(15);
+const START_TIMEOUT: Duration = Duration::from_secs(20);
 
 fn runtime_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
@@ -151,21 +153,22 @@ impl Daemon {
     }
 }
 
-/// Streams phone frames (and daemon-local events) for `services` into `tx` as `Ev::Phone`.
-fn watch(services: &[i64], tx: mpsc::Sender<Ev>) -> Result<()> {
+/// Deliver frames to the GLib host or the synchronous `--list-apps` client.
+fn watch(services: &[i64], send: impl Fn(Ev) -> bool + Send + 'static) -> Result<()> {
     let watch = UnixStream::connect(socket_path()).context("is smartconnectd running?")?;
     (&watch)
         .write_all(format!("{}\n", json!({ "cmd": "watch", "services": services })).as_bytes())?;
     std::thread::spawn(move || {
         for line in BufReader::new(watch).lines().map_while(Result::ok) {
-            if let Ok(v) = serde_json::from_str::<Value>(&line)
+            if let Ok(mut v) = serde_json::from_str::<Value>(&line)
                 && let Some(svc) = v.get("service").and_then(Value::as_i64)
+                && !send(Ev::Phone(svc, v["data"].take()))
             {
-                let _ = tx.send(Ev::Phone(svc, v["data"].clone()));
+                return;
             }
         }
         eprintln!("daemon closed the watch stream");
-        let _ = tx.send(Ev::DaemonGone);
+        send(Ev::DaemonGone);
     });
     Ok(())
 }
@@ -1292,7 +1295,7 @@ impl Host {
         if self
             .inflight
             .as_ref()
-            .is_some_and(|(_, t)| t.elapsed() < Duration::from_secs(20))
+            .is_some_and(|(_, t)| t.elapsed() < START_TIMEOUT)
         {
             return;
         }
@@ -1728,7 +1731,7 @@ impl Host {
     }
 
     /// Periodic work on the main loop.
-    fn tick(&mut self) {
+    fn tick(&mut self) -> bool {
         for s in self.sessions.values() {
             s.flush_pending_mouse();
             s.install_close_hook();
@@ -1777,6 +1780,75 @@ impl Host {
         {
             println!("all windows closed");
             self.main_loop.quit();
+            return false;
+        }
+        true
+    }
+
+    /// Unrelated incoming commands must never postpone the heartbeat or window checks.
+    fn next_tick_delay(&self, now: Instant, last_tick: Instant) -> Option<Duration> {
+        if !self.sessions.is_empty() {
+            Some((last_tick + ACTIVE_TICK).saturating_duration_since(now))
+        } else {
+            self.inflight
+                .as_ref()
+                .map(|(_, started)| (*started + START_TIMEOUT).saturating_duration_since(now))
+        }
+    }
+}
+
+/// Sleep until a command arrives or the next maintenance deadline. Limit bursts so a busy
+/// phone cannot monopolize GLib, and only poll live windows at their normal cadence.
+async fn drive_host(host: Rc<RefCell<Host>>, rx: async_channel::Receiver<Ev>) {
+    const BATCH: usize = 32;
+    let mut last_tick = Instant::now();
+    loop {
+        let delay = host.borrow().next_tick_delay(Instant::now(), last_tick);
+        let first = match delay {
+            Some(delay) => {
+                glib::future_with_timeout(delay.max(Duration::from_millis(1)), rx.recv())
+                    .await
+                    .ok()
+            }
+            None => Some(rx.recv().await),
+        };
+        let mut count = 0;
+        {
+            let mut h = host.borrow_mut();
+            let events = first
+                .into_iter()
+                .map(|event| event.unwrap_or(Ev::DaemonGone))
+                .chain(std::iter::from_fn(|| rx.try_recv().ok()));
+            for ev in events.take(BATCH) {
+                count += 1;
+                match ev {
+                    Ev::DaemonGone => {
+                        h.close_all("daemon went away", false);
+                        h.main_loop.quit();
+                        return;
+                    }
+                    Ev::Phone(svc, data) => {
+                        if let Err(e) = h.on_frame(svc, &data) {
+                            eprintln!("handling svc {svc}: {e:#}");
+                        }
+                    }
+                    Ev::Ctl(v, reply) => {
+                        let _ = reply.send(h.on_ctl(&v).to_string());
+                    }
+                }
+                if !h.main_loop.is_running() {
+                    return;
+                }
+            }
+            if h.sessions.is_empty() || last_tick.elapsed() >= ACTIVE_TICK {
+                last_tick = Instant::now();
+                if !h.tick() {
+                    return;
+                }
+            }
+        }
+        if count == BATCH {
+            glib::timeout_future(Duration::ZERO).await;
         }
     }
 }
@@ -1827,34 +1899,32 @@ fn load_apps() -> Value {
 /// A PC-initiated start (source 0). `cmp`/`userId`/name come from the cached app list when known;
 /// an empty `cmp` makes the phone resolve the package's launcher activity.
 fn start_req_for(pkg: &str, cmp: Option<&str>, apps: &Value) -> StartReq {
-    let mut list = apps.clone();
-    if list.as_array().is_none_or(Vec::is_empty) {
-        list = load_apps();
-    }
+    let cached;
+    let list = if apps.as_array().is_none_or(Vec::is_empty) {
+        cached = load_apps();
+        &cached
+    } else {
+        apps
+    };
     let known = list
         .as_array()
         .into_iter()
         .flatten()
-        .find(|a| a["pkg"].as_str() == Some(pkg))
-        .cloned();
+        .find(|a| a["pkg"].as_str() == Some(pkg));
     let cmp = cmp
         .map(|c| json!(c))
-        .or_else(|| known.as_ref().map(|a| a["cmp"].clone()))
+        .or_else(|| known.map(|a| a["cmp"].clone()))
         .unwrap_or(json!(""));
     StartReq {
         pkg: pkg.to_owned(),
         cmp,
         user_id: known
-            .as_ref()
             .map(|a| a["userId"].clone())
             .filter(|u| !u.is_null())
             .unwrap_or(json!(0)),
         shortcut_id: Value::Null,
         source: 0,
-        name: known
-            .as_ref()
-            .and_then(|a| a["name"].as_str())
-            .map(str::to_owned),
+        name: known.and_then(|a| a["name"].as_str()).map(str::to_owned),
         headless: false,
     }
 }
@@ -2023,7 +2093,7 @@ fn peer_is_owner(fd: std::os::fd::RawFd) -> bool {
     }
 }
 
-fn serve_control(tx: mpsc::Sender<Ev>) -> Result<()> {
+fn serve_control(tx: async_channel::Sender<Ev>) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let path = host_socket_path();
     if UnixStream::connect(&path).is_ok() {
@@ -2052,7 +2122,7 @@ fn serve_control(tx: mpsc::Sender<Ev>) -> Result<()> {
                     let reply = match serde_json::from_str::<Value>(&line) {
                         Ok(v) => {
                             let (rtx, rrx) = mpsc::channel();
-                            if tx.send(Ev::Ctl(v, rtx)).is_err() {
+                            if tx.send_blocking(Ev::Ctl(v, rtx)).is_err() {
                                 return;
                             }
                             rrx.recv_timeout(Duration::from_secs(5))
@@ -2074,7 +2144,7 @@ fn serve_control(tx: mpsc::Sender<Ev>) -> Result<()> {
 /// With `json`, prints the list as one JSON array (`pkg`, `name`, `cmp`, `userId`, `work`) instead of TSV.
 fn list_apps(json: bool) -> Result<()> {
     let (tx, rx) = mpsc::channel();
-    watch(&[17], tx)?;
+    watch(&[17], move |ev| tx.send(ev).is_ok())?;
     let d = Daemon::connect()?;
     std::thread::sleep(Duration::from_millis(200));
     d.send(17, json!({ "ver": "1", "cmd": 2 }));
@@ -2184,12 +2254,15 @@ fn main() -> Result<()> {
     gst::init()?;
     let main_loop = glib::MainLoop::new(None, false);
 
-    let (tx, rx) = mpsc::channel::<Ev>();
-    watch(&[1, 15, 17, actions::SERVICE_LOCAL_EVENTS], tx.clone())?;
+    let (tx, rx) = async_channel::bounded(128);
+    let phone_tx = tx.clone();
+    watch(&[1, 15, 17, actions::SERVICE_LOCAL_EVENTS], move |ev| {
+        phone_tx.send_blocking(ev).is_ok()
+    })?;
     let d = Daemon::connect()?;
     let is_host = mode == "--host";
     if is_host {
-        serve_control(tx.clone())?;
+        serve_control(tx)?;
     }
     let env = |k: &str| std::env::var(k).ok();
     let resize = is_host
@@ -2228,32 +2301,6 @@ fn main() -> Result<()> {
         }
     }
 
-    {
-        let h = host.clone();
-        glib::timeout_add_local(Duration::from_millis(15), move || {
-            let mut h = h.borrow_mut();
-            while let Ok(ev) = rx.try_recv() {
-                match ev {
-                    Ev::DaemonGone => {
-                        h.close_all("daemon went away", false);
-                        h.main_loop.quit();
-                        return glib::ControlFlow::Break;
-                    }
-                    Ev::Phone(svc, data) => {
-                        if let Err(e) = h.on_frame(svc, &data) {
-                            eprintln!("handling svc {svc}: {e:#}");
-                        }
-                    }
-                    Ev::Ctl(v, reply) => {
-                        let r = h.on_ctl(&v);
-                        let _ = reply.send(r.to_string());
-                    }
-                }
-            }
-            h.tick();
-            glib::ControlFlow::Continue
-        });
-    }
     for sig in [2, 15] {
         let h = host.clone();
         glib::unix_signal_add_local(sig, move || {
@@ -2287,6 +2334,7 @@ fn main() -> Result<()> {
             if resize { "on" } else { "off" }
         ),
     }
+    glib::spawn_future_local(drive_host(host, rx));
     main_loop.run();
     if is_host {
         let _ = std::fs::remove_file(host_socket_path());
@@ -2350,6 +2398,75 @@ mod tests {
             main_loop: glib::MainLoop::new(None, false),
         };
         (host, theirs)
+    }
+
+    #[test]
+    fn idle_host_has_no_periodic_maintenance_timer() {
+        let (host, _peer) = test_host(false);
+        let now = Instant::now();
+        assert_eq!(host.next_tick_delay(now, now), None);
+    }
+
+    #[test]
+    fn host_drains_multiple_batches_before_daemon_shutdown() {
+        let (mut host, _peer) = test_host(false);
+        let context = glib::MainContext::new();
+        let main_loop = glib::MainLoop::new(Some(&context), false);
+        host.main_loop = main_loop.clone();
+        let (tx, rx) = async_channel::bounded(128);
+        let (reply, replies) = mpsc::channel();
+        for _ in 0..65 {
+            tx.try_send(Ev::Ctl(json!({"cmd":"sessions"}), reply.clone()))
+                .unwrap();
+        }
+        tx.try_send(Ev::DaemonGone).unwrap();
+        let quit = main_loop.clone();
+        context.spawn_local(async move {
+            let driver = drive_host(Rc::new(RefCell::new(host)), rx);
+            let _ = glib::future_with_timeout(Duration::from_secs(2), driver).await;
+            quit.quit();
+        });
+        main_loop.run();
+        assert_eq!(replies.try_iter().count(), 65);
+    }
+
+    #[test]
+    fn idle_inflight_start_schedules_its_timeout_deadline() {
+        let (mut host, _peer) = test_host(false);
+        let started = Instant::now();
+        host.inflight = Some((
+            StartReq {
+                pkg: "com.example.app".into(),
+                cmp: Value::Null,
+                user_id: Value::Null,
+                shortcut_id: Value::Null,
+                source: 0,
+                name: None,
+                headless: false,
+            },
+            started,
+        ));
+        let later = started + Duration::from_secs(19);
+        assert_eq!(
+            host.next_tick_delay(later, later),
+            Some(Duration::from_secs(1))
+        );
+        assert_eq!(
+            host.next_tick_delay(started + START_TIMEOUT, later),
+            Some(Duration::ZERO)
+        );
+    }
+
+    #[test]
+    fn expired_start_pumps_the_next_queued_app_without_a_phone_frame() {
+        let (mut host, _peer) = test_host(false);
+        host.apps = json!([{"pkg":"one"}, {"pkg":"two"}]);
+        host.request(start_req_for("one", None, &host.apps), false);
+        host.request(start_req_for("two", None, &host.apps), false);
+        host.inflight.as_mut().unwrap().1 = Instant::now() - START_TIMEOUT;
+        assert!(host.tick());
+        assert_eq!(host.inflight.as_ref().unwrap().0.pkg, "two");
+        assert!(host.queue.is_empty());
     }
 
     /// The `send` requests written so far, as (service, data).
