@@ -672,7 +672,8 @@ impl State {
             .find(|lm| lm.connectors.iter().any(|c| c == connector))
     }
 
-    /// The primary logical monitor's first real monitor.
+    /// Prefer a physical connector. In a headless GNOME session the desktop itself
+    /// may be a single persistent virtual monitor, already present before our cast.
     fn primary(&self) -> Option<&Monitor> {
         let lm = self
             .logical
@@ -683,6 +684,14 @@ impl State {
             .iter()
             .filter_map(|c| self.monitor(c))
             .find(|m| !m.is_virtual())
+            .or_else(|| {
+                if self.logical.len() == 1 && lm.primary && lm.connectors.len() == 1 {
+                    self.monitor(&lm.connectors[0])
+                        .filter(|m| m.current().is_some())
+                } else {
+                    None
+                }
+            })
     }
 
     /// Rect of a logical monitor in layout coordinates.
@@ -765,6 +774,19 @@ mod tests {
         ];
         let props = HashMap::from([("layout-mode".to_owned(), OwnedValue::from(1u32))]);
         State::from_tuples(7, monitors, logical, &props)
+    }
+
+    #[test]
+    fn a_single_active_virtual_desktop_can_be_mirrored() {
+        let mut st = sample();
+        st.logical[0].primary = false;
+        st.logical[1].primary = true;
+        // Avoid picking another cast on a desktop with multiple outputs.
+        assert!(st.primary().is_none());
+        st.logical.remove(0);
+        assert_eq!(st.primary().unwrap().connector, "Meta-0");
+        st.logical[0].primary = false;
+        assert!(st.primary().is_none());
     }
 
     #[test]
