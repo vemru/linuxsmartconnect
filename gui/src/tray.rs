@@ -5,7 +5,7 @@
 //! `async_channel`; the GTK main loop drains it (see `window::Ui::listen_tray`). The icon and the
 //! Connect/Disconnect menu entries are refreshed from the GTK side through [`Tray::set`].
 
-use ksni::blocking::{Handle, TrayMethods};
+use ksni::blocking::TrayMethods;
 
 /// What a tray menu entry (or a left click) asks the window to do, handled on the GTK main loop.
 #[derive(Clone, Debug)]
@@ -51,7 +51,7 @@ pub struct WebcamTrayState {
 }
 
 /// The actual StatusNotifierItem. Lives on the ksni thread; the GTK side only reaches it through
-/// the [`Handle`] in [`Tray`].
+/// the bounded update channel in [`Tray`].
 struct Item {
     state: State,
     /// Drives the Show/Hide label.
@@ -367,7 +367,7 @@ impl ksni::Tray for Item {
 
 /// A spawned tray item. Dropping it tears the tray down.
 pub struct Tray {
-    handle: Handle<Item>,
+    updates: async_channel::Sender<(State, bool, String)>,
 }
 
 impl Tray {
@@ -383,7 +383,28 @@ impl Tray {
             tx,
         };
         match item.spawn() {
-            Ok(handle) => Some((Tray { handle }, rx)),
+            Ok(handle) => {
+                // Only the newest snapshot matters if the webcam or D-Bus is slow.
+                let (updates, pending) = async_channel::bounded(1);
+                std::thread::spawn(move || {
+                    let mut last = None;
+                    while let Ok((state, window_visible, detail)) = pending.recv_blocking() {
+                        let webcam = webcam_state();
+                        let next = (state, window_visible, detail, webcam);
+                        if last.as_ref() == Some(&next) {
+                            continue;
+                        }
+                        handle.update(|item| {
+                            item.state = next.0;
+                            item.window_visible = next.1;
+                            item.detail.clone_from(&next.2);
+                            item.webcam.clone_from(&next.3);
+                        });
+                        last = Some(next);
+                    }
+                });
+                Some((Tray { updates }, rx))
+            }
             Err(e) => {
                 eprintln!("smartconnect-gui: system tray unavailable: {e}");
                 None
@@ -391,20 +412,48 @@ impl Tray {
         }
     }
 
-    /// Pushes the current connection state, window visibility, device line and optional webcam status
-    /// to the tray.
-    pub fn set(
-        &self,
-        state: State,
-        window_visible: bool,
-        detail: String,
-        webcam: Option<WebcamTrayState>,
-    ) {
-        self.handle.update(|item| {
-            item.state = state;
-            item.window_visible = window_visible;
-            item.detail = detail;
-            item.webcam = webcam;
-        });
+    pub fn set(&self, state: State, window_visible: bool, detail: String) {
+        let _ = self.updates.force_send((state, window_visible, detail));
+    }
+}
+
+fn webcam_state() -> Option<WebcamTrayState> {
+    if crate::webcam::is_running() {
+        let prefs = crate::prefs::load().webcam;
+        let st = crate::webcam::get_status();
+        let size = if let Some(ref s) = st {
+            s.size.clone()
+        } else {
+            "1280x720".into()
+        };
+        let (mirror, flip_v, b_pct, c_pct, quality) = if let Some(ref s) = st {
+            (
+                s.mirror,
+                s.flip_v,
+                (s.brightness * 100.0).round() as i32,
+                (s.contrast * 100.0).round() as i32,
+                s.quality.clone(),
+            )
+        } else {
+            (
+                prefs.mirror,
+                prefs.flip_vertical,
+                (prefs.brightness * 100.0).round() as i32,
+                (prefs.contrast * 100.0).round() as i32,
+                prefs.quality.clone(),
+            )
+        };
+        Some(WebcamTrayState {
+            active: true,
+            quality,
+            mirror,
+            flip_v,
+            brightness: b_pct,
+            contrast: c_pct,
+            fps: 0.0,
+            size,
+        })
+    } else {
+        None
     }
 }

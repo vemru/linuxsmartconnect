@@ -3,7 +3,7 @@
 //! and availability filtering based on Phase 1 capability matrix.
 
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
 use gtk::{gdk, glib};
@@ -27,7 +27,7 @@ pub const ACTIONS: &[PaletteAction] = &[
         icon: "phone-symbolic",
         keywords: &["connect", "pair", "phone", "wifi", "bluetooth"],
         feature_req: None,
-        run: |ui| ui.toggle_connection(),
+        run: |ui| ui.connect_or_pair(),
     },
     PaletteAction {
         id: "disconnect",
@@ -36,23 +36,49 @@ pub const ACTIONS: &[PaletteAction] = &[
         icon: "network-offline-symbolic",
         keywords: &["disconnect", "close", "stop"],
         feature_req: None,
-        run: |_ui| {
-            let _ = std::thread::spawn(|| crate::daemon::command("disconnect"));
+        run: |ui| {
+            if matches!(ui.connection(), Some((_, true))) {
+                ui.toggle_connection();
+            }
+        },
+    },
+    PaletteAction {
+        id: "apps",
+        title: "Open Apps",
+        subtitle: "Launch a phone app on your desktop",
+        icon: "view-app-grid-symbolic",
+        keywords: &["apps", "stream"],
+        feature_req: None,
+        run: |ui| {
+            ui.present();
+            ui.views().set_visible_child_name("apps");
+        },
+    },
+    PaletteAction {
+        id: "display",
+        title: "Display and Cross Control",
+        subtitle: "Share your keyboard, mouse or display",
+        icon: "video-display-symbolic",
+        keywords: &["display", "keyboard", "mouse", "extend"],
+        feature_req: None,
+        run: |ui| {
+            ui.present();
+            ui.views().set_visible_child_name("display");
         },
     },
     PaletteAction {
         id: "mirror",
         title: "Start / Stop Screen Mirror",
-        subtitle: "Mirror phone screen on PC with scrcpy",
+        subtitle: "View your phone screen on this computer",
         icon: "video-display-symbolic",
-        keywords: &["mirror", "screen", "scrcpy", "display"],
+        keywords: &["mirror", "screen", "display"],
         feature_req: Some("mirror"),
         run: |ui| ui.toggle_mirror(),
     },
     PaletteAction {
         id: "webcam",
         title: "Toggle Virtual Webcam",
-        subtitle: "Stream phone camera as v4l2loopback webcam",
+        subtitle: "Use your phone camera in desktop apps",
         icon: "camera-web-symbolic",
         keywords: &["webcam", "camera", "v4l2", "video"],
         feature_req: Some("webcam"),
@@ -105,7 +131,7 @@ pub const ACTIONS: &[PaletteAction] = &[
         id: "diagnostics",
         title: "Open Connection Doctor",
         subtitle: "Diagnose network, ports, firewall, and dependencies",
-        icon: "utilities-system-monitor-symbolic",
+        icon: "network-transmit-receive-symbolic",
         keywords: &["doctor", "diagnostics", "health", "fix", "repair", "ports"],
         feature_req: None,
         run: |ui| {
@@ -161,17 +187,18 @@ pub struct CommandPalette {
     search: gtk::SearchEntry,
     list: gtk::ListBox,
     visible_actions: RefCell<Vec<&'static PaletteAction>>,
-    ui: Rc<crate::window::Ui>,
+    ui: Weak<crate::window::Ui>,
 }
 
 impl CommandPalette {
-    pub fn show(ui: &Rc<crate::window::Ui>) {
+    pub fn new(ui: &Rc<crate::window::Ui>, parent: &adw::ApplicationWindow) -> Rc<Self> {
         let window = gtk::Window::builder()
-            .title("Command Palette")
+            .title("Search actions")
+            .transient_for(parent)
             .modal(true)
             .decorated(false)
             .default_width(520)
-            .default_height(340)
+            .default_height(420)
             .build();
         window.add_css_class("card");
 
@@ -194,6 +221,13 @@ impl CommandPalette {
             .css_classes(["boxed-list"])
             .build();
 
+        let empty = gtk::Label::builder()
+            .label("No matching actions")
+            .margin_top(24)
+            .margin_bottom(24)
+            .css_classes(["dim-label"])
+            .build();
+        list.set_placeholder(Some(&empty));
         let scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vscrollbar_policy(gtk::PolicyType::Automatic)
@@ -210,19 +244,30 @@ impl CommandPalette {
             search: search.clone(),
             list: list.clone(),
             visible_actions: RefCell::new(Vec::new()),
-            ui: ui.clone(),
+            ui: Rc::downgrade(ui),
         });
 
         palette.connect_events();
         palette.filter("");
 
-        window.present();
-        search.grab_focus();
+        palette
+    }
+
+    pub fn present(&self) {
+        self.window.present();
+        self.search.grab_focus();
     }
 
     fn connect_events(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
-        self.search.connect_search_changed(move |entry| {
+        let ui = self.ui.clone();
+        self.window.connect_close_request(move |_| {
+            if let Some(ui) = ui.upgrade() {
+                ui.palette_closed();
+            }
+            glib::Propagation::Proceed
+        });
+        self.search.connect_changed(move |entry| {
             if let Some(p) = weak.upgrade() {
                 p.filter(&entry.text());
             }
@@ -231,6 +276,7 @@ impl CommandPalette {
         // Key controller for navigation and execution
         let key_ctl = gtk::EventControllerKey::new();
         let weak = Rc::downgrade(self);
+        key_ctl.set_propagation_phase(gtk::PropagationPhase::Capture);
         key_ctl.connect_key_pressed(move |_, key, _, _| {
             let Some(p) = weak.upgrade() else {
                 return glib::Propagation::Proceed;
@@ -267,15 +313,18 @@ impl CommandPalette {
     }
 
     fn filter(&self, query: &str) {
-        while let Some(child) = self.list.first_child() {
-            self.list.remove(&child);
-        }
+        self.list.remove_all();
 
         let mut matches: Vec<(i32, &'static PaletteAction)> = Vec::new();
-        let caps = self.ui.current_capabilities();
+        let Some(ui) = self.ui.upgrade() else { return };
+        let caps = ui.current_capabilities();
 
         for action in ACTIONS {
-            // Check availability if feature is required
+            match (action.id, ui.connection()) {
+                ("connect_pair", Some((_, false))) | ("disconnect", Some((_, true))) => {}
+                ("connect_pair" | "disconnect", _) => continue,
+                _ => {}
+            }
             if let Some(feat) = action.feature_req {
                 let available = match feat {
                     "mirror" => caps.mirror.is_available(),
@@ -310,6 +359,7 @@ impl CommandPalette {
         let mut visible = Vec::new();
         for (_, action) in matches {
             let row = adw::ActionRow::builder()
+                .activatable(true)
                 .title(crate::markup::escape(action.title))
                 .subtitle(crate::markup::escape(action.subtitle))
                 .build();
@@ -335,6 +385,18 @@ impl CommandPalette {
         let next = (current + delta).clamp(0, count - 1);
         if let Some(row) = self.list.row_at_index(next) {
             self.list.select_row(Some(&row));
+            if let Some(scroll) = self
+                .list
+                .ancestor(gtk::ScrolledWindow::static_type())
+                .and_downcast::<gtk::ScrolledWindow>()
+            {
+                if let Some(bounds) = row.compute_bounds(&self.list) {
+                    let y = f64::from(bounds.y());
+                    scroll
+                        .vadjustment()
+                        .clamp_page(y, y + f64::from(bounds.height()));
+                }
+            }
         }
     }
 
@@ -348,7 +410,9 @@ impl CommandPalette {
         let actions = self.visible_actions.borrow();
         if let Some(action) = actions.get(idx) {
             self.window.close();
-            (action.run)(&self.ui);
+            if let Some(ui) = self.ui.upgrade() {
+                (action.run)(&ui);
+            }
         }
     }
 }

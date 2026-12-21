@@ -85,6 +85,10 @@ class Handler(socketserver.StreamRequestHandler):
                 if not server.ready.is_set():
                     server.first_sync = time.monotonic()
                     server.ready.set()
+            elif cmd == "reply":
+                # Leave time for a second keypress while the first reply is outstanding.
+                assert request["key"] == "a" and request["text"] == "okay"
+                time.sleep(.25)
             elif cmd == "feature.get":
                 reply["features"] = server.features
             elif cmd == "feature.set":
@@ -235,7 +239,7 @@ def gui(home, binary, fixture, args):
                 assert not any(fixture.counts[k] for k in ("feature.get", "timeline", "doctor"))
             if args.tour:
                 from desktop_tour import tour
-                tour(fixture, args.tour, proc, args.legacy)
+                tour(fixture, args.tour, proc, args.legacy, args.rollback)
         time.sleep(.25)
 
 
@@ -246,7 +250,9 @@ def main():
     parser.add_argument("--apps", type=int, default=400)
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--legacy", action="store_true", help="Use pre-sidebar navigation")
+    parser.add_argument("--tray", action="store_true", help="Check the tray over private D-Bus")
     parser.add_argument("--storage", action="store_true", help="Check auto-start permissions with stub helpers")
+    parser.add_argument("--rollback", action="store_true", help="Also simulate a failed settings write on tour")
     parser.add_argument("--dark", action="store_true", help="Use the dark color scheme")
     parser.add_argument("--tour", type=Path, help="Directory for recorded UI checks")
     args = parser.parse_args()
@@ -278,6 +284,9 @@ def main():
     with Fixture(home) as fixture:
         if args.mirror:
             mirror(home, binary / "smartconnect-mirror")
+        elif args.tray:
+            import desktop_tray
+            desktop_tray.exercise(binary / "smartconnect-gui", fixture, launch, wait_for)
         elif args.storage:
             storage_checks(home, binary / "smartconnect-gui", fixture)
         else:

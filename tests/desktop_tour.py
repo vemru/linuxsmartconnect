@@ -64,6 +64,16 @@ class Display:
             self.mouse(self.d, 1, pressed, 0)
         self.flush(self.d, 0)
 
+    def center_popup(self):
+        time.sleep(.5)
+        popups = {k: v for k, v in self.windows().items() if k != self.main}
+        popup = max(popups, key=popups.get)
+        w, h = popups[popup]
+        self.place(self.d, popup, (1120-w)//2, (840-h)//2, w, h)
+        self.focus(self.d, popup, 1, 0)
+        self.flush(self.d, 0)
+        return popup, w, h
+
     def key(self, *keys):
         codes = [self.keycode(self.d, self.symbol(key.encode())) for key in keys]
         assert all(codes)
@@ -75,7 +85,7 @@ class Display:
         time.sleep(.06)
 
 
-def tour(fixture, output, proc, legacy):
+def tour(fixture, output, proc, legacy, rollback=False):
     assert Path(os.environ["SC_REPLAY_DIR"]) == Path.home()
     output.mkdir(parents=True, exist_ok=True)
     display = Display()
@@ -106,20 +116,72 @@ def tour(fixture, output, proc, legacy):
             snapshot("compact")
             display.resize(1000, 760)
         else:
+            display.click(473, 609)
+            for letter in "okay":
+                display.key(letter)
+            snapshot("reply")
+            display.key("Return")
+            display.key("Return")
+            time.sleep(.45)
+            assert fixture.counts["reply"] == 1
+            call = dict(key="call-1", name="Sam", app="Phone", phase="ringing",
+                        canAnswer=True, canEnd=True)
+            fixture.update(call=call, call_presenter="gtk", call_presenter_id=1)
+            _, w, h = display.center_popup()
+            snapshot("ringing")
+            display.click(560 + w//4, 420 + h//2 - 44)
+            time.sleep(.35)
+            assert fixture.counts["call_answer"] == 1
+            fixture.update(call=dict(call, phase="active", canAnswer=False, elapsed=3))
+            snapshot("active")
+            _, _, h = display.center_popup()
+            display.click(560, 420 + h//2 - 44)
+            time.sleep(.35)
+            assert fixture.counts["call_end"] == 1
+            fixture.update(call=None)
+            time.sleep(.35)
+            display.focus(display.d, display.main, 1, 0)
             for i, page in enumerate(["apps", "display", "files", "photos",
                                       "timeline", "diagnostics", "settings"], 2):
                 display.key("Control_L", str(i))
                 snapshot(page)
+                if page == "photos":
+                    display.click(470, 255)
+                    snapshot("selected")
+                    display.click(405, 750)
+                    snapshot("saved")
+                    saved = list((Path.home() / "Downloads").glob("*.jpg"))
+                    assert len(saved) == 1, "Expected one saved photo"
+                    source = Path.home() / "Phone/DCIM/Camera" / saved[0].name
+                    assert saved[0].read_bytes() == source.read_bytes()
+                elif page == "timeline":
+                    display.click(512, 198)
+                    for letter in "lake":
+                        display.key(letter)
+                    snapshot("search")
+                    assert fixture.counts["timeline.search"]
+                    display.key("Control_L", "a")
+                    display.key("BackSpace")
             assert fixture.counts["timeline"] and fixture.counts["doctor"]
             assert fixture.counts["feature.get"] == 1
-            display.key("Control_L", "k")
+            if rollback:
+                fixture.reject_save = True
+                display.click(977, 238)
+                snapshot("rollback")
+                assert fixture.counts["feature.set"] == 1, "Rollback triggered a second write"
+                fixture.reject_save = False
+            display.click(977, 238)
+            snapshot("disabled")
+            assert not fixture.features["clipboard"]
+            display.click(977, 238)
             time.sleep(.45)
-            popups = {k: v for k, v in display.windows().items() if k != display.main}
-            popup = max(popups, key=popups.get)
-            w, h = popups[popup]
-            display.place(display.d, popup, (1120-w)//2, (840-h)//2, w, h)
-            display.focus(display.d, popup, 1, 0)
-            display.flush(display.d, 0)
+            assert fixture.features["clipboard"]
+            assert fixture.counts["feature.set"] == 2 + int(rollback)
+            display.key("Control_L", "7")
+            snapshot("repeated-checks")
+            assert fixture.counts["doctor"] == 2
+            display.key("Control_L", "k")
+            popup, _, _ = display.center_popup()
             for letter in "photos":
                 display.key(letter)
             snapshot("palette")
@@ -130,10 +192,21 @@ def tour(fixture, output, proc, legacy):
             display.key("Control_L", "1")
             display.resize(490, 720)
             snapshot("compact")
+            display.click(345, 88)
+            snapshot("sidebar")
+            display.key("Escape")
+            if rollback:
+                for i in range(2, 9):
+                    display.key("Control_L", str(i))
+                    snapshot(f"compact-{i}")
+                display.key("Control_L", "1")
             display.resize(1000, 760)
         fixture.update(connected=False)
         snapshot("disconnected")
-        fixture.update(connected=True)
+        if not legacy:
+            fixture.update(paired=False)
+            snapshot("pairing")
+        fixture.update(connected=True, paired=True)
         snapshot("reconnected")
     finally:
         recorder.send_signal(2)

@@ -1,6 +1,6 @@
-//! The main window: a header with a device menu + a Phone (with inline notifications and Cross Control) / Apps / Display / Files
-//! view switcher, driven by daemon status events. Pairing and Preferences live in dialogs opened
-//! from the device menu.
+//! Main window controller. Navigation and page-specific work live with their widgets.
+
+mod views;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -42,10 +42,9 @@ pub struct Ui {
     root: gtk::Stack,
     /// Label under the spinner on the "connecting" page ("Connecting…" / "Starting smartconnectd…").
     connecting_label: gtk::Label,
-    /// The four-view stack: Phone, Apps, Display, Files.
     views: adw::ViewStack,
-    switcher: adw::ViewSwitcher,
-    switcher_bar: adw::ViewSwitcherBar,
+    navigation: crate::navigation::Navigation,
+    palette: RefCell<Option<Rc<crate::palette::CommandPalette>>>,
     device: DeviceMenu,
     /// The "service isn't running" page (with the last device and a Start button).
     down: DownPage,
@@ -68,7 +67,7 @@ pub struct Ui {
 
 #[derive(Default)]
 struct State {
-    status: Option<Status>,
+    status: Option<Rc<Status>>,
     call_presenter_id: Option<u64>,
     wallpaper: Option<String>,
     busy: bool,
@@ -112,7 +111,7 @@ pub(crate) enum PhoneState {
     Unpaired,
 }
 
-/// The left-of-header device button and its popover (current device, Pair, Preferences, Disconnect).
+/// The header device button and its popover (current device, Pair, Preferences, Disconnect).
 struct DeviceMenu {
     button: gtk::MenuButton,
     popover: gtk::Popover,
@@ -171,10 +170,9 @@ struct PhonePage {
     connect_label: gtk::Label,
     /// Shown when no phone is paired.
     pair: gtk::Button,
-    cross_group: adw::PreferencesGroup,
     /// Opens the Cross Control page.
+    tools: adw::PreferencesGroup,
     cross: adw::ActionRow,
-    webcam_group: adw::PreferencesGroup,
     webcam_row: adw::ActionRow,
     webcam_start_btn: gtk::Button,
     webcam_flip_btn: gtk::Button,
@@ -229,39 +227,6 @@ struct NotifRow {
     received_secs: u64,
 }
 
-fn wallpaper_thumb(w: i32, h: i32) -> (gtk::Widget, gtk::Picture, gtk::Stack) {
-    let picture = gtk::Picture::builder()
-        .content_fit(gtk::ContentFit::Cover)
-        .can_shrink(true)
-        .width_request(w)
-        .height_request(h)
-        .css_classes(["wallpaper"])
-        .overflow(gtk::Overflow::Hidden)
-        .build();
-    let placeholder = gtk::Image::builder()
-        .icon_name("phone-symbolic")
-        .pixel_size(40)
-        .css_classes(["dim-label"])
-        .build();
-    let stack = gtk::Stack::new();
-    stack.add_named(&placeholder, Some("placeholder"));
-    stack.add_named(&picture, Some("picture"));
-    let tall = adw::Clamp::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .maximum_size(h)
-        .tightening_threshold(h)
-        .child(&stack)
-        .build();
-    let thumb = adw::Clamp::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .maximum_size(w)
-        .tightening_threshold(w)
-        .valign(gtk::Align::Center)
-        .child(&tall)
-        .build();
-    (thumb.upcast(), picture, stack)
-}
-
 /// Shows the image at `path` (a `?md5` suffix is ignored) or the placeholder. A fresh texture each
 /// time: the daemon rewrites the same file for a new wallpaper.
 fn show_wallpaper(picture: &gtk::Picture, stack: &gtk::Stack, path: Option<&str>) {
@@ -308,517 +273,11 @@ fn menu_item(label: &str) -> gtk::Button {
         .build()
 }
 
-impl DeviceMenu {
-    fn build() -> Self {
-        let dot = gtk::Image::builder()
-            .icon_name("media-record-symbolic")
-            .pixel_size(10)
-            .css_classes(["dim-label"])
-            .build();
-        let label = gtk::Label::builder()
-            .label("Smart Connect")
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .max_width_chars(18)
-            .build();
-        let arrow = gtk::Image::from_icon_name("pan-down-symbolic");
-        let content = gtk::Box::builder().spacing(6).build();
-        content.append(&dot);
-        content.append(&label);
-        content.append(&arrow);
-
-        // Popover: the current device (name + "Wi-Fi · N%" + a check), then the actions.
-        let menu_name = gtk::Label::builder()
-            .xalign(0.0)
-            .hexpand(true)
-            .css_classes(["heading"])
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .build();
-        let menu_sub = gtk::Label::builder()
-            .xalign(0.0)
-            .css_classes(["caption", "dim-label"])
-            .build();
-        let names = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .hexpand(true)
-            .build();
-        names.append(&menu_name);
-        names.append(&menu_sub);
-        let check = gtk::Image::builder()
-            .icon_name("object-select-symbolic")
-            .valign(gtk::Align::Center)
-            .build();
-        let device_row = gtk::Box::builder()
-            .spacing(8)
-            .margin_start(6)
-            .margin_end(6)
-            .margin_top(4)
-            .margin_bottom(4)
-            .build();
-        device_row.append(&names);
-        device_row.append(&check);
-
-        let pair = menu_item("Pair new phone…");
-        let prefs = menu_item("Preferences");
-        let connect = menu_item("Disconnect");
-
-        let pop_box = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(2)
-            .build();
-        pop_box.append(&device_row);
-        pop_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        pop_box.append(&pair);
-        pop_box.append(&prefs);
-        pop_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        pop_box.append(&connect);
-        let popover = gtk::Popover::builder()
-            .child(&pop_box)
-            .width_request(240)
-            .build();
-        let button = gtk::MenuButton::builder()
-            .child(&content)
-            .popover(&popover)
-            .build();
-        Self {
-            button,
-            popover,
-            dot,
-            label,
-            menu_name,
-            menu_sub,
-            check,
-            pair,
-            prefs,
-            connect,
-        }
-    }
-}
-
-impl DownPage {
-    fn build() -> (Self, gtk::Widget) {
-        let (thumb, wallpaper, wallpaper_stack) = wallpaper_thumb(48, 100);
-        thumb.add_css_class("sc-dimmed");
-        let name = gtk::Label::builder()
-            .xalign(0.0)
-            .css_classes(["heading"])
-            .wrap(true)
-            .build();
-        let sub = gtk::Label::builder()
-            .xalign(0.0)
-            .css_classes(["dim-label"])
-            .wrap(true)
-            .build();
-        let text = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(2)
-            .valign(gtk::Align::Center)
-            .build();
-        text.append(&name);
-        text.append(&sub);
-        let card = gtk::Box::builder()
-            .spacing(12)
-            .halign(gtk::Align::Center)
-            .css_classes(["card", "sc-card"])
-            .visible(false)
-            .build();
-        card.append(&thumb);
-        card.append(&text);
-        let start = gtk::Button::builder()
-            .label("Start service")
-            .css_classes(["pill", "suggested-action"])
-            .halign(gtk::Align::Center)
-            .build();
-        let column = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(24)
-            .build();
-        column.append(&card);
-        column.append(&start);
-        let page = adw::StatusPage::builder()
-            .icon_name("network-offline-symbolic")
-            .title("Smart Connect service isn't running")
-            .description(
-                "Start it to reach your phone. This window reconnects on its own once it is up.",
-            )
-            .child(&column)
-            .build();
-        (
-            Self {
-                card,
-                wallpaper,
-                wallpaper_stack,
-                name,
-                sub,
-                start,
-            },
-            page.upcast(),
-        )
-    }
-}
-
-impl PhonePage {
-    fn build() -> (Self, gtk::Widget) {
-        // ── Phone card (hero): thumbnail · name / state / inline stats · action ──
-        let (thumb, wallpaper, wallpaper_stack) = wallpaper_thumb(68, 144);
-
-        let name = gtk::Label::builder()
-            .xalign(0.0)
-            .css_classes(["title-3"])
-            .wrap(true)
-            .build();
-        let subtitle = gtk::Label::builder()
-            .xalign(0.0)
-            .css_classes(["dim-label"])
-            .wrap(true)
-            .build();
-        let (battery, wifi, cell, bluetooth) = (Stat::new(), Stat::new(), Stat::new(), Stat::new());
-        // A FlowBox so the stats wrap instead of forcing a minimum width on a narrow window.
-        let stats = gtk::FlowBox::builder()
-            .selection_mode(gtk::SelectionMode::None)
-            .min_children_per_line(1)
-            .max_children_per_line(4)
-            .column_spacing(16)
-            .row_spacing(4)
-            .halign(gtk::Align::Start)
-            .margin_top(6)
-            .build();
-        for s in [&battery, &wifi, &cell, &bluetooth] {
-            stats.append(&s.row);
-            if let Some(cell) = s.row.parent() {
-                cell.set_focusable(false);
-            }
-        }
-        let info = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(2)
-            .hexpand(true)
-            .valign(gtk::Align::Center)
-            .build();
-        info.append(&name);
-        info.append(&subtitle);
-        info.append(&stats);
-
-        let mirror = gtk::Button::builder()
-            .css_classes(["suggested-action"])
-            .label("Mirror screen")
-            .build();
-        let connect_spinner = adw::Spinner::builder().visible(false).build();
-        let connect_label = gtk::Label::new(Some("Connect"));
-        let connect_box = gtk::Box::builder()
-            .spacing(8)
-            .halign(gtk::Align::Center)
-            .build();
-        connect_box.append(&connect_spinner);
-        connect_box.append(&connect_label);
-        let connect = gtk::Button::builder()
-            .css_classes(["suggested-action"])
-            .child(&connect_box)
-            .visible(false)
-            .build();
-        let pair = gtk::Button::builder()
-            .css_classes(["suggested-action"])
-            .label("Pair a phone")
-            .visible(false)
-            .build();
-        let actions = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(6)
-            .valign(gtk::Align::Center)
-            .build();
-        actions.append(&mirror);
-        actions.append(&connect);
-        actions.append(&pair);
-
-        let hero = gtk::Box::builder()
-            .spacing(16)
-            .valign(gtk::Align::Start)
-            .css_classes(["card", "sc-card"])
-            .build();
-        hero.append(&thumb);
-        hero.append(&info);
-        hero.append(&actions);
-
-        // ── Cross Control (compact row directly below hero card) ───────────
-        let cross_group = adw::PreferencesGroup::builder()
-            .title("Cross Control")
-            .build();
-        let cross = adw::ActionRow::builder()
-            .title("Cross Control")
-            .subtitle("Shared mouse and keyboard, duplicate display or extend display")
-            .activatable(true)
-            .build();
-        cross.add_prefix(&gtk::Image::from_icon_name("input-mouse-symbolic"));
-        cross.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
-        cross_group.add(&cross);
-
-        // ── Webcam (compact row for phone as a PC webcam) ───────────
-        let webcam_group = adw::PreferencesGroup::builder().title("Webcam").build();
-        let webcam_row = adw::ActionRow::builder()
-            .title("Phone as webcam")
-            .subtitle("Use your phone's camera in video calls and desktop apps")
-            .build();
-        webcam_row.add_prefix(&gtk::Image::from_icon_name("camera-web-symbolic"));
-
-        let webcam_flip_btn = gtk::Button::builder()
-            .icon_name("camera-switch-symbolic")
-            .tooltip_text("Switch front and back camera")
-            .css_classes(["flat"])
-            .valign(gtk::Align::Center)
-            .visible(false)
-            .build();
-        let webcam_torch_btn = gtk::Button::builder()
-            .icon_name("weather-clear-symbolic")
-            .tooltip_text("Toggle phone light (torch)")
-            .css_classes(["flat"])
-            .valign(gtk::Align::Center)
-            .visible(false)
-            .build();
-        let webcam_start_btn = gtk::Button::builder()
-            .label("Start webcam")
-            .css_classes(["suggested-action"])
-            .valign(gtk::Align::Center)
-            .build();
-
-        webcam_row.add_suffix(&webcam_flip_btn);
-        webcam_row.add_suffix(&webcam_torch_btn);
-        webcam_row.add_suffix(&webcam_start_btn);
-        webcam_group.add(&webcam_row);
-
-        // ── Notifications section (fills remaining space and scrolls internally) ──
-        let notif_title = gtk::Label::builder()
-            .label("Notifications")
-            .xalign(0.0)
-            .hexpand(true)
-            .css_classes(["heading"])
-            .build();
-        let clear_all = gtk::Button::builder()
-            .label("Clear all")
-            .css_classes(["flat"])
-            .visible(false)
-            .build();
-        let notif_header = gtk::Box::builder().spacing(8).build();
-        notif_header.append(&notif_title);
-        notif_header.append(&clear_all);
-
-        let muted = adw::ExpanderRow::builder().title("Muted apps").build();
-        let muted_group = adw::PreferencesGroup::builder().visible(false).build();
-        muted_group.add(&muted);
-
-        let notif_list = gtk::ListBox::builder()
-            .selection_mode(gtk::SelectionMode::None)
-            .css_classes(["boxed-list"])
-            .build();
-
-        let notif_box = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(12)
-            .build();
-        notif_box.append(&muted_group);
-        notif_box.append(&notif_list);
-
-        let notif_scroller = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .vexpand(true)
-            .child(&notif_box)
-            .build();
-
-        let notif_empty = adw::StatusPage::builder()
-            .icon_name("preferences-system-notifications-symbolic")
-            .title("No Notifications")
-            .description("Notifications from your phone will appear here.")
-            .vexpand(true)
-            .build();
-
-        let notif_disconnected = adw::StatusPage::builder()
-            .icon_name("network-offline-symbolic")
-            .title("Phone Disconnected")
-            .description("Connect your phone to view and manage notifications.")
-            .vexpand(true)
-            .build();
-
-        let notif_unpaired = adw::StatusPage::builder()
-            .icon_name("phone-symbolic")
-            .title("No Phone Paired")
-            .description("Pair a phone to see notifications here.")
-            .vexpand(true)
-            .build();
-
-        let notif_stack = gtk::Stack::builder()
-            .transition_type(gtk::StackTransitionType::Crossfade)
-            .vexpand(true)
-            .build();
-        notif_stack.add_named(&notif_scroller, Some("list"));
-        notif_stack.add_named(&notif_empty, Some("empty"));
-        notif_stack.add_named(&notif_disconnected, Some("disconnected"));
-        notif_stack.add_named(&notif_unpaired, Some("unpaired"));
-
-        let notif_section = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(10)
-            .vexpand(true)
-            .build();
-        notif_section.append(&notif_header);
-        notif_section.append(&notif_stack);
-
-        let column = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(18)
-            .margin_top(24)
-            .margin_bottom(24)
-            .margin_start(12)
-            .margin_end(12)
-            .vexpand(true)
-            .build();
-        column.append(&hero);
-        column.append(&cross_group);
-        column.append(&webcam_group);
-        column.append(&notif_section);
-
-        let clamp = adw::Clamp::builder()
-            .maximum_size(1400)
-            .tightening_threshold(1400)
-            .vexpand(true)
-            .child(&column)
-            .build();
-
-        let page = Self {
-            thumb,
-            wallpaper,
-            wallpaper_stack,
-            name,
-            subtitle,
-            stats,
-            battery,
-            wifi,
-            cell,
-            bluetooth,
-            mirror,
-            connect,
-            connect_spinner,
-            connect_label,
-            pair,
-            cross_group,
-            cross,
-            webcam_group,
-            webcam_row,
-            webcam_start_btn,
-            webcam_flip_btn,
-            webcam_torch_btn,
-            notif_title,
-            clear_all,
-            notif_stack,
-            notif_list,
-            muted_group,
-            muted,
-        };
-        (page, clamp.upcast())
-    }
-}
-
-impl PairDialog {
-    fn build() -> Self {
-        let qr = gtk::Picture::builder()
-            .content_fit(gtk::ContentFit::Contain)
-            .width_request(200)
-            .height_request(200)
-            .css_classes(["qr"])
-            .build();
-        let qr_box = gtk::Box::builder()
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Center)
-            .build();
-        qr_box.append(&qr);
-
-        let steps = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(10)
-            .hexpand(true)
-            .valign(gtk::Align::Center)
-            .build();
-        for (i, text) in [
-            "Open Smart Connect on your phone",
-            "Tap + and choose “Scan QR code”",
-            "Point the camera at this code",
-        ]
-        .iter()
-        .enumerate()
-        {
-            let row = gtk::Box::builder().spacing(10).build();
-            row.append(
-                &gtk::Label::builder()
-                    .label(format!("{}", i + 1))
-                    .css_classes(["caption", "dim-label"])
-                    .valign(gtk::Align::Start)
-                    .build(),
-            );
-            row.append(
-                &gtk::Label::builder()
-                    .label(*text)
-                    .xalign(0.0)
-                    .wrap(true)
-                    .build(),
-            );
-            steps.append(&row);
-        }
-        let spinner = adw::Spinner::new();
-        let status = gtk::Label::builder()
-            .label("Waiting for phone…")
-            .xalign(0.0)
-            .hexpand(true)
-            .wrap(true)
-            .css_classes(["dim-label"])
-            .build();
-        let status_row = gtk::Box::builder().spacing(8).margin_top(4).build();
-        status_row.append(&spinner);
-        status_row.append(&status);
-        steps.append(&status_row);
-
-        let top = gtk::Box::builder().spacing(18).build();
-        top.append(&qr_box);
-        top.append(&steps);
-        let button = gtk::Button::builder()
-            .label("New code")
-            .halign(gtk::Align::End)
-            .build();
-        let content = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(18)
-            .margin_top(18)
-            .margin_bottom(18)
-            .margin_start(18)
-            .margin_end(18)
-            .build();
-        content.append(&top);
-        // Shown only when a firewall may drop the phone's connection (checked when the QR shows).
-        let firewall = crate::setup::FirewallHint::build();
-        content.append(&firewall.widget);
-        content.append(&button);
-
-        let toolbar = adw::ToolbarView::new();
-        toolbar.add_top_bar(&adw::HeaderBar::new());
-        toolbar.set_content(Some(&content));
-        let dialog = adw::Dialog::builder()
-            .title("Pair a new phone")
-            .content_width(520)
-            .child(&toolbar)
-            .build();
-        let fw = firewall.clone();
-        dialog.connect_map(move |_| fw.check());
-        Self {
-            dialog,
-            qr,
-            qr_box,
-            status,
-            spinner,
-            button,
-            firewall,
-        }
-    }
-}
-
 impl Ui {
     pub fn new(app: &adw::Application) -> Rc<Self> {
         let views = adw::ViewStack::new();
+        views.set_hhomogeneous(false);
+        views.set_vhomogeneous(false);
         let (phone, phone_w) = PhonePage::build();
         let toasts = adw::ToastOverlay::new();
         let (apps, apps_w) = AppsPage::build(&toasts);
@@ -832,15 +291,15 @@ impl Ui {
             .spacing(24)
             .margin_top(24)
             .margin_bottom(24)
-            .margin_start(12)
-            .margin_end(12)
+            .margin_start(20)
+            .margin_end(20)
             .build();
         display_column.append(&cross_modes);
         display_column.append(&cross_position);
         display_column.append(&display_w);
         let display_clamp = adw::Clamp::builder()
-            .maximum_size(1100)
-            .tightening_threshold(1100)
+            .maximum_size(900)
+            .tightening_threshold(680)
             .child(&display_column)
             .build();
         let display_w = gtk::ScrolledWindow::builder()
@@ -873,7 +332,7 @@ impl Ui {
             &diagnostics_w,
             Some("diagnostics"),
             "Diagnostics",
-            "utilities-system-monitor-symbolic",
+            "network-transmit-receive-symbolic",
         );
         views.add_titled_with_icon(
             &settings_w,
@@ -907,39 +366,9 @@ impl Ui {
         root.add_named(&views, Some("main"));
 
         let device = DeviceMenu::build();
-        let switcher = adw::ViewSwitcher::builder()
-            .stack(&views)
-            .policy(adw::ViewSwitcherPolicy::Wide)
-            .build();
-        let header = adw::HeaderBar::builder().title_widget(&switcher).build();
-        header.pack_start(&device.button);
-        let switcher_bar = adw::ViewSwitcherBar::builder().stack(&views).build();
         toasts.set_child(Some(&root));
-        let toolbar = adw::ToolbarView::new();
-        toolbar.add_top_bar(&header);
-        toolbar.add_bottom_bar(&switcher_bar);
-        toolbar.set_content(Some(&toasts));
-
-        let window = adw::ApplicationWindow::builder()
-            .application(app)
-            .title("Smart Connect")
-            .default_width(600)
-            .default_height(760)
-            .content(&toolbar)
-            .build();
-        // Six page names plus the device menu don't fit a narrow header: then the switcher moves to
-        // a bar at the bottom and the header keeps the window title and the device menu.
-        let narrow = adw::Breakpoint::new(
-            adw::BreakpointCondition::parse("max-width: 780sp")
-                .expect("valid breakpoint condition"),
-        );
-        narrow.add_setter(
-            &header,
-            "title-widget",
-            Some(&None::<gtk::Widget>.to_value()),
-        );
-        narrow.add_setter(&switcher_bar, "reveal", Some(&true.to_value()));
-        window.add_breakpoint(narrow);
+        let (navigation, window) =
+            crate::navigation::Navigation::build(app, &toasts, &views, &device.button);
 
         let pair = PairDialog::build();
         let call_window = CallWindow::new(app);
@@ -950,8 +379,8 @@ impl Ui {
             root,
             connecting_label,
             views: views.clone(),
-            switcher,
-            switcher_bar,
+            navigation,
+            palette: RefCell::default(),
             device,
             down: down_page,
             phone,
@@ -983,6 +412,24 @@ impl Ui {
         ui.refresh_device_offline();
         ui.refresh_down();
         ui.connect_signals();
+        let weak = Rc::downgrade(&ui);
+        crate::navigation::bind(&ui.window, app, "palette", "<Control>k", move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.show_palette();
+            }
+        });
+        let weak = Rc::downgrade(&ui);
+        crate::navigation::bind(
+            &ui.window,
+            app,
+            "preferences",
+            "<Control>comma",
+            move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.open_preferences();
+                }
+            },
+        );
         let weak = Rc::downgrade(&ui);
         views.connect_visible_child_name_notify(move |views| {
             let Some(ui) = weak.upgrade() else { return };
@@ -1027,7 +474,36 @@ impl Ui {
     }
 
     pub fn show_palette(self: &Rc<Self>) {
-        crate::palette::CommandPalette::show(self);
+        if let Some(palette) = self.palette.borrow().as_ref() {
+            palette.present();
+            return;
+        }
+        let palette = crate::palette::CommandPalette::new(self, &self.window);
+        palette.present();
+        self.palette.replace(Some(palette));
+    }
+
+    pub(crate) fn palette_closed(&self) {
+        self.palette.take();
+    }
+
+    pub(crate) fn connection(&self) -> Option<(bool, bool)> {
+        self.state
+            .borrow()
+            .status
+            .as_ref()
+            .map(|s| (s.paired, s.connected))
+    }
+
+    pub(crate) fn connect_or_pair(self: &Rc<Self>) {
+        match self.connection() {
+            Some((false, false)) => {
+                self.present();
+                self.open_pair_dialog();
+            }
+            Some((true, false)) => self.toggle_connection(),
+            _ => {}
+        }
     }
 
     /// Stops the mirror viewer and Cross Control (if any) when the app quits, and unmounts the
@@ -1162,18 +638,25 @@ impl Ui {
     /// Spawns the tray, makes sure the daemon is running, and starts listening for daemon status
     /// and tray-menu commands. Called once, right after construction.
     pub fn start(self: &Rc<Self>) {
-        let (daemon, started) = Daemon::ensure_running();
-        *self.daemon_ctl.borrow_mut() = daemon;
-
-        if let Some((tray, commands)) = tray::Tray::spawn() {
-            *self.tray.borrow_mut() = Some(tray);
-            self.listen_tray(commands);
-        }
-        self.listen(daemon::subscribe());
-        if started {
-            self.begin_starting();
-        }
-        self.refresh_tray();
+        // systemctl and StatusNotifierHost discovery can take seconds on a cold desktop.
+        // Show the window immediately and keep their blocking calls off the GTK thread.
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let result = gio::spawn_blocking(Daemon::ensure_running).await;
+            let Some(ui) = weak.upgrade() else { return };
+            if let Ok((daemon, started)) = result {
+                *ui.daemon_ctl.borrow_mut() = daemon;
+                if started {
+                    ui.begin_starting();
+                }
+            }
+            ui.listen(daemon::subscribe());
+            if let Ok(Some((tray, commands))) = gio::spawn_blocking(tray::Tray::spawn).await {
+                *ui.tray.borrow_mut() = Some(tray);
+                ui.listen_tray(commands);
+                ui.refresh_tray();
+            }
+        });
         // Keep "last connected 5 min ago" current.
         let weak = Rc::downgrade(self);
         glib::timeout_add_seconds_local(60, move || {
@@ -1440,49 +923,12 @@ impl Ui {
 
     /// Pushes the current state, window visibility, device line and webcam state to the tray.
     fn refresh_tray(&self) {
-        let state = self.tray_state();
-        let visible = self.window.is_visible();
-        let detail = self.tray_detail();
-        let webcam_state = if crate::webcam::is_running() {
-            let prefs = crate::prefs::load().webcam;
-            let st = crate::webcam::get_status();
-            let size = if let Some(ref s) = st {
-                s.size.clone()
-            } else {
-                "1280x720".into()
-            };
-            let (mirror, flip_v, b_pct, c_pct, quality) = if let Some(ref s) = st {
-                (
-                    s.mirror,
-                    s.flip_v,
-                    (s.brightness * 100.0).round() as i32,
-                    (s.contrast * 100.0).round() as i32,
-                    s.quality.clone(),
-                )
-            } else {
-                (
-                    prefs.mirror,
-                    prefs.flip_vertical,
-                    (prefs.brightness * 100.0).round() as i32,
-                    (prefs.contrast * 100.0).round() as i32,
-                    prefs.quality.clone(),
-                )
-            };
-            Some(tray::WebcamTrayState {
-                active: true,
-                quality,
-                mirror,
-                flip_v,
-                brightness: b_pct,
-                contrast: c_pct,
-                fps: 0.0,
-                size,
-            })
-        } else {
-            None
-        };
         if let Some(tray) = self.tray.borrow().as_ref() {
-            tray.set(state, visible, detail, webcam_state);
+            tray.set(
+                self.tray_state(),
+                self.window.is_visible(),
+                self.tray_detail(),
+            );
         }
     }
 
@@ -1533,8 +979,7 @@ impl Ui {
     /// The page switcher only makes sense while the daemon is up. The device menu also stays while it
     /// is down if a phone is remembered (it then shows that phone and offers "Start service").
     fn show_switcher(&self, on: bool) {
-        self.switcher.set_visible(on);
-        self.switcher_bar.set_visible(on);
+        self.navigation.set_enabled(on);
         let known = self.state.borrow().last.known();
         self.device.button.set_visible(on || known);
     }
@@ -1569,6 +1014,9 @@ impl Ui {
         // rather than flashing the "not running" page on each failed reconnect.
         if self.state.borrow().starting {
             self.refresh_tray();
+            return;
+        }
+        if self.root.visible_child_name().as_deref() == Some("down") {
             return;
         }
         self.apps.set_connected(false);
@@ -1613,59 +1061,88 @@ impl Ui {
     }
 
     fn apply_status(self: &Rc<Self>, status: Status) {
-        {
+        let status = Rc::new(status);
+        let (previous, muted_known, pairing) = {
             let mut st = self.state.borrow_mut();
+            if st.status.as_deref() == Some(&status) && st.muted.is_some() {
+                return;
+            }
             if !st.logged_first {
                 st.logged_first = true;
-                eprintln!(
-                    "smartconnect-gui: first status from smartconnectd (connected={}, paired={}, {} notifications)",
-                    status.connected,
-                    status.paired,
-                    status.notifications.len()
-                );
+                eprintln!("smartconnect-gui: first status from smartconnectd (connected={}, paired={}, {} notifications)",
+                    status.connected, status.paired, status.notifications.len());
             }
-            if st.show_qr {
-                if let Some(qr) = status.pairing_qr.clone() {
-                    st.qr_path = Some(qr);
-                }
+            if st.show_qr && status.pairing_qr.is_some() {
+                st.qr_path.clone_from(&status.pairing_qr);
             }
-            st.starting = false; // the socket answered
-            if self.settings.set_device(status.device_id.as_deref())
-                && self.views.visible_child_name().as_deref() == Some("settings")
-            {
-                self.settings.load_features();
-            }
-            st.status = Some(status);
-        }
-        self.sync_call_window();
-        self.remember_device();
-        self.root.set_visible_child_name("main");
-        self.show_switcher(true);
-        let (connected, muted_known, caps) = {
-            let st = self.state.borrow();
+            st.starting = false;
             (
-                st.status.as_ref().is_some_and(|s| s.connected),
+                st.status.replace(status.clone()),
                 st.muted.is_some(),
-                st.status.as_ref().and_then(|s| s.capabilities.clone()),
+                st.show_qr,
             )
         };
-        self.apps.set_connected(connected);
-        self.display.set_connected(connected);
-        self.display
-            .set_capability(caps.as_ref().map(|c| c.phone_display.clone()));
-        self.cross.set_connected(connected);
-        self.cross.set_capabilities(
-            caps.as_ref().map(|c| c.cross_control.clone()),
-            caps.as_ref().map(|c| c.phone_display.clone()),
-        );
-        self.files.update(connected, caps.as_ref());
+        let old = previous.as_deref();
+        let device_changed = self.settings.set_device(status.device_id.as_deref());
+        if (device_changed || old.is_none())
+            && self.views.visible_child_name().as_deref() == Some("settings")
+        {
+            self.settings.load_features();
+        }
+        if old.is_none() {
+            self.root.set_visible_child_name("main");
+            self.show_switcher(true);
+        }
+        let connection_changed = old.is_none_or(|s| {
+            s.connected != status.connected
+                || s.paired != status.paired
+                || s.device_id != status.device_id
+        });
+        if connection_changed || old.is_none_or(|s| s.capabilities != status.capabilities) {
+            self.update_availability(&status);
+        }
+        if connection_changed
+            || old.is_none_or(|s| {
+                s.call != status.call
+                    || s.waiting != status.waiting
+                    || s.call_presenter != status.call_presenter
+                    || s.call_presenter_id != status.call_presenter_id
+            })
+        {
+            self.sync_call_window();
+        }
+        if connection_changed
+            || old.is_none_or(|s| {
+                s.unread != status.unread || s.notifications != status.notifications
+            })
+        {
+            self.refresh_notifications();
+        }
+        self.remember_device();
         self.refresh_phone();
-        self.refresh_notifications();
-        self.refresh_pair();
-        self.refresh_tray();
+        if pairing {
+            self.refresh_pair();
+        }
         if !muted_known {
             self.load_muted();
         }
+    }
+
+    fn update_availability(self: &Rc<Self>, status: &Status) {
+        let caps = status.capabilities.as_ref();
+        let connected = status.connected;
+        self.apps
+            .set_connected(connected && caps.is_none_or(|c| c.app_streaming.is_available()));
+        self.display
+            .set_capability(caps.map(|c| c.phone_display.clone()));
+        self.display.set_connected(connected);
+        self.cross.set_capabilities(
+            caps.map(|c| c.cross_control.clone()),
+            caps.map(|c| c.phone_display.clone()),
+        );
+        self.cross.set_connected(connected);
+        self.files.update(connected, caps);
+        self.refresh_webcam_status();
     }
 
     // ── Phone page + device menu ────────────────────────────────────────────
@@ -1798,12 +1275,8 @@ impl Ui {
         // The card's action: Mirror screen (connected, or a mirror still open), Connect (phone
         // away), or Pair a phone (none paired).
         let mirror_cap = s.capabilities.as_ref().map(|c| &c.mirror);
-        let (mirror_cap_ok, mirror_tooltip) = match mirror_cap {
-            Some(crate::daemon::FeatureStatus::Unavailable { reason, fix_hint }) => {
-                (false, Some(format!("{reason}\nFix: {fix_hint}")))
-            }
-            _ => (true, None),
-        };
+        let mirror_tooltip = mirror_cap.and_then(daemon::FeatureStatus::unavailable_message);
+        let mirror_cap_ok = mirror_tooltip.is_none();
         p.mirror
             .set_visible(state == PhoneState::Connected || mirroring);
         p.mirror
@@ -1836,18 +1309,14 @@ impl Ui {
         p.pair.set_visible(state == PhoneState::Unpaired);
 
         // Cross Control stays visible for a paired phone (its page says when to connect).
-        p.cross_group.set_visible(s.paired);
+        p.tools.set_visible(s.paired);
         let cross_cap = s.capabilities.as_ref().map(|c| &c.cross_control);
-        let (cross_cap_ok, cross_tooltip) = match cross_cap {
-            Some(crate::daemon::FeatureStatus::Unavailable { reason, fix_hint }) => {
-                (false, Some(format!("{reason}\nFix: {fix_hint}")))
-            }
-            _ => (true, None),
-        };
+        let cross_tooltip = cross_cap.and_then(daemon::FeatureStatus::unavailable_message);
+        let cross_cap_ok = cross_tooltip.is_none();
         p.cross.set_sensitive(cross_cap_ok);
         p.cross.set_tooltip_text(cross_tooltip.as_deref());
 
-        self.refresh_webcam_status();
+        self.refresh_tray();
 
         // Device menu button + popover.
         let d = &self.device;
@@ -2291,7 +1760,6 @@ impl Ui {
             })
             .unwrap_or((false, None));
         let p = &self.phone;
-        p.webcam_group.set_visible(true);
         let running = crate::webcam::is_running();
         if running {
             p.webcam_row.set_subtitle("Camera stream active");
@@ -2305,31 +1773,30 @@ impl Ui {
             p.webcam_flip_btn.set_visible(true);
             p.webcam_torch_btn.set_visible(true);
         } else {
-            let (cap_ok, tooltip, unavailable_reason) = match webcam_cap {
-                Some(crate::daemon::FeatureStatus::Unavailable { reason, fix_hint }) => (
-                    false,
-                    Some(format!("{reason}\nFix: {fix_hint}")),
-                    Some(reason),
-                ),
-                _ => (true, None, None),
-            };
-            if let Some(reason) = unavailable_reason {
+            let tooltip = webcam_cap
+                .as_ref()
+                .and_then(daemon::FeatureStatus::unavailable_message);
+            let device = if let Some(daemon::FeatureStatus::Unavailable { reason, .. }) = webcam_cap
+            {
                 p.webcam_row
                     .set_subtitle(&format!("Unavailable · {reason}"));
+                None
             } else {
-                let info = crate::webcam::loopback_device_info();
-                let desc = match info {
-                    Some(dev) => format!("Idle · v4l2loopback {dev}"),
-                    None => "Idle · PipeWire camera node".to_owned(),
-                };
-                p.webcam_row.set_subtitle(&desc);
-            }
+                let device = crate::webcam::loopback_device_info();
+                p.webcam_row.set_subtitle(if device.is_some() {
+                    "Use your phone camera in video calls"
+                } else {
+                    "Use your phone camera with PipeWire"
+                });
+                device
+            };
             p.webcam_start_btn.set_label("Start webcam");
             p.webcam_start_btn.remove_css_class("destructive-action");
-            p.webcam_start_btn.add_css_class("suggested-action");
-            p.webcam_start_btn.set_sensitive(s_connected && cap_ok);
+
+            p.webcam_start_btn
+                .set_sensitive(s_connected && tooltip.is_none());
             p.webcam_start_btn.set_tooltip_text(tooltip.as_deref());
-            p.webcam_row.set_tooltip_text(tooltip.as_deref());
+            p.webcam_row.set_tooltip_text(tooltip.or(device).as_deref());
             p.webcam_flip_btn.set_visible(false);
             p.webcam_torch_btn.set_visible(false);
         }
@@ -2363,19 +1830,23 @@ impl Ui {
             PhoneState::Unpaired
         };
 
-        let raw = s.notifications.clone();
-
         // Drop dismissed keys that the phone no longer reports, then hide dismissed ones.
         let notifications: Vec<Notification> = {
             let mut st = self.state.borrow_mut();
-            filter_notifications(&raw, &mut st.dismissed)
+            filter_notifications(&s.notifications, &mut st.dismissed)
         };
 
         let view_name = notification_stack_view(phone_state, notifications.len());
         self.phone.notif_stack.set_visible_child_name(view_name);
 
         if phone_state != PhoneState::Connected {
-            self.phone.notif_title.set_label("Notifications");
+            self.phone
+                .notif_title
+                .set_label(if phone_state == PhoneState::Unpaired {
+                    "Getting started"
+                } else {
+                    "Notifications"
+                });
             self.phone.clear_all.set_visible(false);
             return;
         }
@@ -2414,7 +1885,7 @@ impl Ui {
             if row.data != *n {
                 row.update(n, &self.apps.icon_query(&n.pkg, &n.app));
             }
-            row.send.set_sensitive(connected);
+            row.send.set_sensitive(connected && row.entry.is_editable());
             row.entry.set_sensitive(connected);
             row.open_item.set_sensitive(connected);
             row.set_muted(muted);
@@ -2579,19 +2050,28 @@ impl Ui {
         let key = n.key.clone();
         let weak = Rc::downgrade(self);
         let entry_ref = entry.downgrade();
+        let send_ref = send.downgrade();
         let send_reply = move || {
             let (Some(ui), Some(entry)) = (weak.upgrade(), entry_ref.upgrade()) else {
                 return;
             };
             let text = entry.text().trim().to_owned();
-            if text.is_empty() {
+            if text.is_empty() || !entry.is_editable() {
                 return;
             }
-            entry.set_sensitive(false);
+            // Keep keyboard focus while sending, and reject repeated Return or button presses.
+            entry.set_editable(false);
+            let button = send_ref.clone();
+            if let Some(send) = button.upgrade() {
+                send.set_sensitive(false);
+            }
             let entry_weak = entry.downgrade();
             ui.command(daemon::reply_line(&key, &text), move |ui, result| {
+                if let Some(send) = button.upgrade() {
+                    send.set_sensitive(matches!(ui.connection(), Some((_, true))));
+                }
                 if let Some(entry) = entry_weak.upgrade() {
-                    entry.set_sensitive(true);
+                    entry.set_editable(true);
                     if matches!(result, Ok(Reply { ok: true, .. })) {
                         entry.set_text("");
                     }

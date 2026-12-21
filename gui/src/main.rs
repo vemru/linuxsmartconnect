@@ -12,6 +12,7 @@ mod lastdevice;
 mod lifecycle;
 mod markup;
 mod mirror;
+mod navigation;
 mod palette;
 mod photos;
 mod prefs;
