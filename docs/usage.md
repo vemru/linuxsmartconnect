@@ -322,7 +322,9 @@ Status: ✅ mirrored to the desktop, quick reply, multi-line messages ·
 
 Notifications the phone forwards appear through your desktop notification daemon. They update in
 place when the phone updates them and close when they are dismissed on the phone. The phone decides
-which apps it forwards.
+which apps it forwards. On the phone, open **Smart Connect → Settings → Notifications**.
+Select the PC and check **Allowed apps**. The unread message count on the phone card
+comes from SMS and MMS. It can stay above zero even when the notification list is empty.
 
 - **Multi-line messages:** for chat notifications the body shows up to the last 4 messages. In group
   conversations each line is prefixed with the sender. Bodies are cut at 600 characters.

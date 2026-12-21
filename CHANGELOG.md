@@ -18,6 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The
 
 ### Fixed
 
+- Show the unread message count on the phone card separately from forwarded notifications.
 - Prevent settings writes from hanging the daemon. Report save errors and restore the previous switch state.
 - Check current device permissions before auto-mounting storage or sharing a folder.
 - Stop pending and active desktop mounts when access is revoked, and clear the Photos view.

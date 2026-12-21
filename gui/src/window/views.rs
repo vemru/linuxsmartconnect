@@ -346,8 +346,8 @@ impl PhonePage {
 
         let notif_empty = adw::StatusPage::builder()
             .icon_name("preferences-system-notifications-symbolic")
-            .title("No Notifications")
-            .description("Notifications from your phone will appear here.")
+            .title("No notifications here yet")
+            .description("Choose which apps to share in Smart Connect on your phone under Settings → Notifications → Allowed apps.")
             .vexpand(true)
             .build();
 

@@ -1113,11 +1113,7 @@ impl Ui {
         {
             self.sync_call_window();
         }
-        if connection_changed
-            || old.is_none_or(|s| {
-                s.unread != status.unread || s.notifications != status.notifications
-            })
-        {
+        if connection_changed || old.is_none_or(|s| s.notifications != status.notifications) {
             self.refresh_notifications();
         }
         self.remember_device();
@@ -1246,7 +1242,7 @@ impl Ui {
         p.name.set_label(&display_name);
         let seen = last.last_seen();
         let line = match state {
-            PhoneState::Connected => "Connected over Wi-Fi".to_owned(),
+            PhoneState::Connected => connected_summary(s.unread),
             PhoneState::Disconnected if busy => "Connecting…".to_owned(),
             PhoneState::Disconnected => seen.as_ref().map_or_else(
                 || "Disconnected".to_owned(),
@@ -1857,11 +1853,7 @@ impl Ui {
             return;
         }
 
-        let unread = s.unread.unwrap_or(0).max(0);
-        self.phone
-            .notif_title
-            .set_label(&notification_header_label(Some(unread)));
-
+        self.phone.notif_title.set_label("Notifications");
         let has_notifications = !notifications.is_empty();
         self.phone.clear_all.set_visible(has_notifications);
         self.phone.clear_all.set_sensitive(has_notifications);
@@ -2364,11 +2356,13 @@ impl NotifRow {
     }
 }
 
-pub(crate) fn notification_header_label(unread: Option<i64>) -> String {
-    match unread.unwrap_or(0).max(0) {
-        0 => "Notifications".to_owned(),
-        1 => "Notifications · 1 unread".to_owned(),
-        n => format!("Notifications · {n} unread"),
+/// Service 100 reports unread SMS/MMS, independently of forwarded notifications.
+fn connected_summary(unread: Option<i64>) -> String {
+    let connection = "Connected over Wi-Fi";
+    match unread.unwrap_or(0) {
+        1 => format!("{connection} · 1 unread message"),
+        n if n > 1 => format!("{connection} · {n} unread messages"),
+        _ => connection.to_owned(),
     }
 }
 
@@ -2405,17 +2399,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn header_label_unread_counts() {
-        assert_eq!(notification_header_label(None), "Notifications");
-        assert_eq!(notification_header_label(Some(0)), "Notifications");
-        assert_eq!(notification_header_label(Some(-1)), "Notifications");
+    fn unread_messages_belong_to_the_connected_phone() {
+        for unread in [None, Some(0), Some(-1)] {
+            assert_eq!(connected_summary(unread), "Connected over Wi-Fi");
+        }
         assert_eq!(
-            notification_header_label(Some(1)),
-            "Notifications · 1 unread"
+            connected_summary(Some(1)),
+            "Connected over Wi-Fi · 1 unread message"
         );
         assert_eq!(
-            notification_header_label(Some(32)),
-            "Notifications · 32 unread"
+            connected_summary(Some(32)),
+            "Connected over Wi-Fi · 32 unread messages"
         );
     }
 
