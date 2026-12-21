@@ -19,6 +19,7 @@ pages go into detail.
 |---|---|
 | [Architecture](architecture.md) | Processes, the daemon's relay model, the control socket, helper supervision, session lifecycle and data flows, with diagrams. |
 | [Control socket API](control-socket-api.md) | The full reference for `$XDG_RUNTIME_DIR/smartconnectd.sock`: every command, request and reply shapes, the `watch`/`subscribe` streams, errors, and examples with `socat` and `nc`. Also covers the stream host's socket. |
+| [Desktop measurements](performance.md) | Local benchmarks, replay instructions and test coverage. |
 | [Development](development.md) | Repository layout, building and testing the Cargo workspace, how helpers implement phone services through the relay, adding a new service, and debugging techniques. |
 | [Protocol notes](protocol/README.md) | The Smart Connect wire protocol, one page per service. Facts are tagged OBSERVED or INFERRED. |
 

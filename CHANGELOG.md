@@ -8,8 +8,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The
 
 ## [Unreleased]
 
+### Changed
+
+- Navigate the eight desktop pages from a collapsible sidebar, press Ctrl+1 through Ctrl+8 to switch pages, or press Ctrl+K to search actions.
+- Show the pairing steps on the Phone page and keep notifications and quick replies beside device controls.
+- Load app tiles, diagnostics, settings, photos and history as needed. Photos now has pages, selection and safe saves to Downloads.
+- Wake the streaming helpers for incoming work and deadlines. Reuse sorted directory listings when browsing a shared PC folder.
+- Serve FileEx downloads without a second ZIP-sized response buffer and handle incoming shares outside the phone session loop.
+
 ### Fixed
 
+- Prevent settings writes from hanging the daemon. Report save errors and restore the previous switch state.
+- Check current device permissions before auto-mounting storage or sharing a folder.
+- Apply the Timeline activity filter before limiting results and confirm before clearing history.
+- Keep notification reply focus during sends and ignore a second submission while the first is pending.
+- Recognize a single active virtual primary display in a headless GNOME session.
 - Verify the downloaded AppImage against the published SHA-256 digest before installing. AppImage
   setup also installs the send/share helpers and the share launcher.
 - Keep building with rustls 0.23.48: its `ring` provider is now deprecated for lacking

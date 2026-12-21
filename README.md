@@ -38,11 +38,11 @@ The phone connects using the stock, unmodified Motorola Smart Connect Android ap
 - **Phone as Webcam:** Feed high-definition front or rear phone camera video directly into desktop applications (OBS, Zoom, Google Meet, Firefox, Chromium) via `v4l2loopback` or PipeWire camera nodes.
 - **Cross Control:** Seamlessly glide your PC mouse pointer and keyboard focus across desktop screen boundaries onto your phone display (Wayland `wlr-layer-shell` or GNOME Shell `InputCapture` portal).
 - **Phone as External Display:** Extend your desktop workspace onto the phone as a secondary monitor or duplicate your screen, featuring touch gesture injection and on-screen keyboard support.
-- **Wireless Storage & File Sharing:** Mount phone storage locally via FUSE (NFSv3 over mutual TLS), export PC folders (`~/SmartConnect`) read-only to Android, and browse photos with asynchronous thumbnail caching.
+- **Wireless Storage & File Sharing:** Mount phone storage locally via FUSE (NFSv3 over mutual TLS), share a PC folder with optional delete protection, and browse the camera roll in pages of 48 photos.
 - **Notification & SMS Integration:** Real-time desktop notification synchronization with contact avatars, multi-line chat previews, inline quick replies, and per-app mute toggles.
 - **Clipboard Sync with OTP Protection:** Bi-directional text clipboard synchronization. Password manager entries are filtered out, and one-time passwords (OTP / 2FA codes) require explicit double-copy confirmation before transmission.
 - **Searchable Activity Timeline:** SQLite FTS5-backed local activity log recording file transfers, notifications, and clipboard events with full-text search.
-- **Command Palette:** Quick fuzzy search across connected phone actions, settings, and apps (`smartconnectd palette`) with compositor keybinding shortcuts.
+- **Desktop navigation** — use the sidebar or Ctrl+1 through Ctrl+8 to change pages. Press Ctrl+K to find an action or Ctrl+, for desktop preferences. See the [desktop guide](docs/usage.md#desktop-navigation).
 - **Connection Doctor:** Automated diagnostic utility (`smartconnectd doctor`) checking network interfaces, Avahi mDNS discovery, listener ports, firewall rules, and dependencies with safe repair scripts.
 - **File Manager Integrations:** Native right-click "Send to phone" action scripts for GNOME Nautilus, KDE Dolphin, Nemo, and Thunar, plus the CLI `smartconnectd send` utility.
 

@@ -6,6 +6,7 @@ local control socket. This page shows how the pieces fit together. The wire prot
 [docs/protocol/](protocol/README.md), and the design history is in `.notes/`.
 
 - [Processes](#processes)
+- [Desktop responsiveness](#desktop-responsiveness)
 - [Inside the daemon](#inside-the-daemon)
 - [The relay model](#the-relay-model)
 - [Session lifecycle](#session-lifecycle)
@@ -58,7 +59,7 @@ flowchart LR
 | `smartconnect-crosscontrol` | `crosscontrol/` | the daemon (phone tile), the GTK switch, the Noctalia button, the user | Wayland client for Cross Control. Only one runs at a time (file lock, newest takes over). |
 | `smartconnect-display` | `display/` | the daemon (when the phone starts the PC screen), the GTK app's *Display* page, the Noctalia panel, or the user | Phone as a display: captures the PC screen (and optionally its audio), sends it over WebRTC, injects the phone's touch input, shows an on-screen keyboard for the phone's keyboard button. Single instance (`$XDG_RUNTIME_DIR/smartconnect-display.lock`). |
 | `smartconnect-webcam` | `webcam/` | the daemon (`--answer`, phone tile), or the user | Phone camera as a webcam: receives WebRTC video and feeds v4l2loopback or a PipeWire camera node. Single instance (`$XDG_RUNTIME_DIR/smartconnect-webcam.lock`). |
-| `smartconnect-files` | `files/` | the GTK app's *Files* page (`mount`, and `serve` from *Share with the phone*), the Noctalia *Phone files* tile, or the user (`mount`, `list`, `serve`) | The phone's storage as a read-only FUSE mount (NFSv3 over mutual TLS to the phone, after a `cmd=1001` handshake on service 168 through the control socket), and `serve`: a local folder exported read-only to the phone on TCP 2049. Not supervised by the daemon. |
+| `smartconnect-files` | `files/` | the GTK app's *Files* page (`mount`, and `serve` from *Share with the phone*), the Noctalia *Phone files* tile, or the user (`mount`, `list`, `serve`) | The phone's storage as a read-only FUSE mount (NFSv3 over mutual TLS to the phone, after a `cmd=1001` handshake on service 168 through the control socket), and `serve`: a local folder shared with the phone on TCP 2049, with an option to prevent deletions. Not supervised by the daemon. |
 | `smartconnect-fex` | `fex/` | the user (`fetch-app-icons`, `pull`) | Client for the phone's fex file-transfer server. The same library runs inside the daemon, which downloads the app icons on every service 17 app list. |
 | `smartconnect-gui` | `gui/` | the user | GTK4/libadwaita front-end. |
 | Noctalia plugin | `noctalia-plugin/` | Noctalia Shell | Bar widget and panel. |
@@ -74,6 +75,24 @@ The daemon also uses these system services:
 | Bluetooth LE | BlueZ over D-Bus (`bluer`). It acts as a GATT central for the Connect wake, and as an optional peripheral without `--no-ble`. |
 | PC lock | Noctalia's `qs ipc … lockScreen lock`, `loginctl lock-session <graphical session>` or `--lock-command`, then polling `loginctl show-session <id> -p LockedHint`; a desktop notification when nothing locked. |
 | Hotspot | `nmcli dev wifi connect …` / `nmcli connection delete …`. |
+
+## Desktop responsiveness
+
+The GTK window controller owns the connection state. The view builders live in
+`gui/src/window/views.rs`. The sidebar, shortcuts and window title use the same view stack in
+`gui/src/navigation.rs`. The socket reader hands events to GTK through a bounded queue.
+A battery update leaves notifications and settings alone. The tray worker only needs the
+latest snapshot, so pending tray updates can replace one another.
+
+The Apps page builds the grid in short slices on the main loop. Photos scans the mounted
+folders on a worker, then schedules thumbnail work for the current page. Three workers
+decode previews. Cache keys include source path, modification time, size and thumbnail
+resolution. A prune pass targets 512 files and 96 MiB. History and settings ignore replies
+superseded by a newer request.
+
+The mirror and display helpers wake on messages and maintenance deadlines. Each processes
+a bounded batch before yielding to GLib. The mirror helper still checks active windows
+while streaming. The display helper still checks placement in Extend mode.
 
 ## Inside the daemon
 
@@ -103,6 +122,20 @@ broadcast channels:
 | `to_phone` | 32 | Messages for the phone from any desktop-side feature. |
 | `StatusHub` changes | 32 | The full status JSON after every change, for `subscribe`. |
 | `LocalClipboard` changes | 16 | Linux clipboard copies to send. |
+
+### Slow work and resource limits
+
+- A settings writer persists a copy, publishes it after a successful save, then refreshes
+  capabilities. Readers can use the previous value during the write. Successful media plugin
+  probes expire after ten seconds. Missing plugins are checked again on the next probe.
+- A WebSocket send in the established session loop has a five-second deadline. A stalled
+  send ends the session so the normal reconnect policy can take over.
+- Incoming shares run in order on a worker. A full queue of 12 waiting shares causes the
+  daemon to log and skip the new offer. Outgoing FileEx downloads write headers separately
+  and reuse the staged ZIP bytes. The archive still occupies memory during a transfer.
+- Folder paging caches sorted names for up to five seconds and checks directory metadata
+  for changes. Each page reads current file metadata. The cache holds at most 32 directories
+  and 50,000 entries, skipping directories larger than 10,000 entries.
 
 ## The relay model
 

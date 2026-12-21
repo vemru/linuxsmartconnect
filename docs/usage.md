@@ -5,6 +5,7 @@ Status keys used on this page:
 
 - [Feature status matrix](#feature-status-matrix)
 - [Ways to drive it](#ways-to-drive-it)
+- [Desktop navigation](#desktop-navigation)
 - [Running the daemon](#running-the-daemon)
 - [Pairing](#pairing)
 - [Connecting and disconnecting](#connecting-and-disconnecting)
@@ -103,13 +104,39 @@ Noctalia Shell on Arch Linux. Other phones, app versions and desktops may behave
 | Front-end | What it can do |
 |---|---|
 | The Smart Connect app on the phone | Pair (scan the QR), Connect, Disconnect, and the tiles on the PC's device page (App streaming, Cross Control, PC lock, Hotspot, Webcam). Starting the PC's screen on the phone. |
-| GTK app (`smartconnect-gui`, **Smart Connect** in the app launcher) | A header **device menu** (left of the title) shows the connected device and holds *Pair new phone…*, *Preferences* (the *Start at login* switch) and *Connect/Disconnect*. A view switcher has five pages. *Phone*: a phone card (wallpaper, name, an inline battery / Wi-Fi / mobile / Bluetooth row, and **Mirror screen**), an unread-messages shortcut, and a Cross Control switch with an edge picker. While the phone is away the card keeps showing the last connected phone (dimmed last-known values, "last connected …") with a **Connect** button; with no phone paired it offers **Pair a phone**. If the Smart Connect service isn't running, the window says so, shows the last phone, and has a **Start service** button. *Apps*: a search box, Recent chips and an icon grid to stream single phone apps. *Display*: the phone as a second monitor or a copy of your screen (Layout / Experimental / Advanced groups). *Files*: mount the phone's storage, quick-folder shortcuts, and storage settings. *Notifications*: notifications grouped under *Today* with reply boxes, a ⋯ menu (*Open on phone*, *Dismiss*, *Mute app*) and per-app mute. Pairing opens in a dialog. In a narrow window the page switcher moves to the bottom. It also puts a [tray icon](#tray-icon-and-background-running) in the system tray and starts the daemon when you open it. |
+| GTK app (`smartconnect-gui`, **Smart Connect** in the launcher) | Use the device menu to pair, connect or disconnect. The [sidebar](#desktop-navigation) lists all eight pages. Closing the window hides it to the tray. Launch the app again to bring it back. |
 | Noctalia plugin | Bar pill with battery level. Panel with the phone card (wallpaper, battery, signal, unread count), Connect/Disconnect, the pairing QR, Mirror screen, Cross Control with an edge selector, Phone as display with an Extend/Duplicate switch, a Phone files tile (mount, open, unmount), and recent notifications with reply boxes and mute buttons. Settings for the display, the phone files and the muted apps. An [IPC target](#noctalia-ipc) for keybindings. |
 | CLI | `smartconnectd` with `status`, `subscribe`, `connect`, `disconnect` or `pair`, plus the helper programs. See the [reference](#command-line-reference). |
 | Your own scripts | The [control socket API](control-socket-api.md). |
 
 All desktop front-ends talk to the daemon over `$XDG_RUNTIME_DIR/smartconnectd.sock`, so they work
 side by side.
+
+## Desktop navigation
+
+Open **Smart Connect**. If this is the first connection, choose **Pair a phone** and follow
+the instructions on the Phone page. For another phone, use the device menu in the header.
+When the service is offline, the app shows the last known device and offers **Start service**.
+
+In a narrow window, use the sidebar button at the top left. **Ctrl+K** opens action search.
+Type part of the name, use the arrow keys to select an action, then press Enter to run it or
+Escape to cancel. **Ctrl+,** opens desktop preferences, including startup behavior.
+
+| Shortcut | Page | What you can do |
+|---|---|---|
+| Ctrl+1 | Phone | Check battery and signal, mirror the screen, start the webcam and reply to notifications. |
+| Ctrl+2 | Apps | Search for an app by name or package and open it in a desktop window. |
+| Ctrl+3 | Display | Choose shared input, duplicate or extend, then position the phone next to a monitor. |
+| Ctrl+4 | Files | Mount phone storage, open quick folders and choose a PC folder to share. |
+| Ctrl+5 | Photos | Browse the camera roll, pictures and screenshots from mounted storage. Select photos to copy or save. Double-click to open. |
+| Ctrl+6 | Timeline | Search activity and filter by type. Clearing history removes all entries, including those hidden by the filter. |
+| Ctrl+7 | Diagnostics | Run connection checks, inspect suggested fixes and copy the report. |
+| Ctrl+8 | Settings | Choose which features the current phone can use. |
+
+**Storage access.** First enable the relevant permission in Settings for a trusted phone.
+In Files, choose **Mount** before browsing Photos. Each page shows up to 48 photos. Saving
+skips files with matching names in Downloads. A saved automatic mount or sharing preference
+can start its helper when the phone connects and the corresponding permission is available.
 
 ## Running the daemon
 
@@ -297,7 +324,7 @@ which apps it forwards.
   conversations each line is prefixed with the sender. Bodies are cut at 600 characters.
 - **Quick reply** (✅): if the app supports replies, the notification gets a **Reply** button (it is
   also the default click action). It opens a small reply window: type, press Enter to send, Esc to
-  cancel. The GTK app's *Notifications* page and the Noctalia panel also show reply boxes under
+  cancel. The notification list on the GTK app's *Phone* page and the Noctalia panel also show reply boxes under
   replyable notifications. The reply goes back through the app's own reply action on the phone.
 - **Action buttons** such as "Mark as read" or a timer's "Pause" (🟡): the phone carries these out
   through app streaming. It asks the PC to stream the app and fires the action once the app is up

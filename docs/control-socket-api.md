@@ -125,6 +125,7 @@ for line in watch:
 | [`pair`](#pair) | plain | no | `ok` + `message` + `qr` |
 | [`capabilities`](#capabilities) | plain / JSON | no | `ok` + `capabilities` |
 | [`doctor`](#doctor) | plain / JSON | no | `ok` + `report` |
+| [`timeline`](#timeline) | plain / JSON | no | recent or matching activity in `items` |
 | [`feature`](#feature) | plain / JSON | no | `ok` + `device` + `features` / `ok` + `message` |
 | [`watch`](#watch) | JSON | no (frames flow while connected) | `{"ok":true,"message":"watching"}`, then frames and local events (stream) |
 | [`send`](#send) | JSON | yes, except service 25 `cap` updates | `ok` + `message` |
@@ -255,6 +256,18 @@ Sensitive features (`cross_control`, `storage_mount`, `folder_share`) default to
 → {"cmd":"feature.get","device":"default"}
 ← {"device":"default","features":{"appStreaming":true,"clipboard":false,"crossControl":false,"folderShare":false,"mirror":true,"notifications":true,"phoneDisplay":true,"storageMount":false,"webcam":true},"ok":true}
 ```
+
+### `timeline`
+
+Use `timeline`, `timeline <kind>` or `timeline search <words>` for recent activity.
+The JSON form can combine a search with a type filter. For example,
+`{"cmd":"timeline.search","query":"photo","kind":"file","limit":20}` returns up to 20
+matching file events, newest first. The daemon applies the type filter before the limit.
+Omit `kind` to search all types. `timeline.list` accepts `kind`, `limit` and `offset`.
+Both JSON queries default to a limit of 50.
+
+`timeline clear` and `{"cmd":"timeline.clear"}` delete all history without prompting.
+The GTK app asks for confirmation before sending this command.
 
 ### `watch`
 
