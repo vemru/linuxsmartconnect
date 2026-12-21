@@ -80,6 +80,10 @@ pub trait SystemProber {
     fn has_graphical_session(&self) -> bool;
     fn has_gstreamer_element(&self, element: &str) -> bool;
     fn is_v4l2loopback_loaded(&self) -> bool;
+    /// Whether the running user session can publish a camera through PipeWire.
+    fn is_pipewire_camera_available(&self) -> bool {
+        false
+    }
     fn is_fuse_available(&self) -> bool;
     fn is_fusermount3_available(&self) -> bool;
     fn is_cross_control_supported(&self) -> bool;
@@ -149,6 +153,16 @@ impl SystemProber for LiveProber {
 
     fn is_v4l2loopback_loaded(&self) -> bool {
         Path::new("/sys/module/v4l2loopback").exists() || has_virtual_video_device()
+    }
+
+    fn is_pipewire_camera_available(&self) -> bool {
+        let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") else {
+            return false;
+        };
+        let remote = std::env::var_os("PIPEWIRE_REMOTE").unwrap_or_else(|| "pipewire-0".into());
+        self.has_graphical_session()
+            && Path::new(&runtime_dir).join(remote).exists()
+            && self.has_gstreamer_element("pipewiresink")
     }
 
     fn is_fuse_available(&self) -> bool {
@@ -223,10 +237,11 @@ pub fn evaluate_capabilities_with_features<P: SystemProber>(
     };
 
     // 2. Webcam
-    let webcam = if !prober.is_v4l2loopback_loaded() {
+    let webcam_output = prober.is_v4l2loopback_loaded() || prober.is_pipewire_camera_available();
+    let webcam = if !webcam_output {
         FeatureStatus::unavailable(
-            "v4l2loopback kernel module is not loaded",
-            Some("sudo modprobe v4l2loopback devices=1 video_nr=10 card_label=\"Phone Camera\" exclusive_caps=1".to_string()),
+            "Neither v4l2loopback nor an active PipeWire camera output is available",
+            Some("Load v4l2loopback with `sudo modprobe v4l2loopback devices=1 video_nr=10 card_label=\"Phone Camera\" exclusive_caps=1` or start a PipeWire session with the GStreamer pipewiresink element".to_string()),
         )
     } else if !has_webrtcbin {
         FeatureStatus::unavailable(
@@ -437,6 +452,7 @@ mod tests {
         graphical: bool,
         gstreamer: bool,
         v4l2loopback: bool,
+        pipewire: bool,
         fuse: bool,
         fusermount3: bool,
         cross_control: bool,
@@ -450,6 +466,7 @@ mod tests {
                 graphical: true,
                 gstreamer: true,
                 v4l2loopback: true,
+                pipewire: false,
                 fuse: true,
                 fusermount3: true,
                 cross_control: true,
@@ -470,6 +487,9 @@ mod tests {
         }
         fn is_v4l2loopback_loaded(&self) -> bool {
             self.v4l2loopback
+        }
+        fn is_pipewire_camera_available(&self) -> bool {
+            self.pipewire
         }
         fn is_fuse_available(&self) -> bool {
             self.fuse
@@ -520,6 +540,17 @@ mod tests {
         prober.v4l2loopback = true;
         let caps2 = evaluate_capabilities(&prober);
         assert!(caps2.webcam.is_available());
+    }
+
+    #[test]
+    fn active_pipewire_output_enables_webcam_without_v4l2loopback() {
+        let prober = MockProber {
+            v4l2loopback: false,
+            pipewire: true,
+            ..Default::default()
+        };
+        let caps = evaluate_capabilities(&prober);
+        assert!(caps.webcam.is_available());
     }
 
     #[test]

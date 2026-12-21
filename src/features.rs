@@ -109,6 +109,7 @@ impl DeviceFeatures {
 }
 
 /// Persistent store for per-device features.
+#[derive(Clone)]
 pub struct FeatureStore {
     path: PathBuf,
     devices: BTreeMap<String, DeviceFeatures>,
@@ -168,9 +169,22 @@ impl FeatureStore {
 
     /// Sets a feature on/off for a device and persists to disk.
     pub fn set(&mut self, device: &str, feature: &str, enabled: bool) -> Result<()> {
-        let entry = self.devices.entry(device.to_string()).or_default();
-        entry.set(feature, enabled)?;
-        self.save()
+        // Build the replacement off to the side: an unknown flag or failed write must not leave
+        // the in-memory view different from the persisted view.
+        let previous = self.devices.get(device).cloned();
+        let mut updated = previous.clone().unwrap_or_default();
+        updated.set(feature, enabled)?;
+        self.devices.insert(device.to_owned(), updated);
+
+        if let Err(error) = self.save() {
+            if let Some(previous) = previous {
+                self.devices.insert(device.to_owned(), previous);
+            } else {
+                self.devices.remove(device);
+            }
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// Returns all configured devices and their features.
@@ -243,6 +257,25 @@ mod tests {
             assert_eq!(meta.permissions().mode() & 0o777, 0o600);
         }
 
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn failed_persistence_rolls_back_the_in_memory_change() {
+        let tmp = std::env::temp_dir().join(format!("sc-feat-rollback-{}", rand::random::<u64>()));
+        fs::create_dir_all(&tmp).unwrap();
+        let mut store = FeatureStore::load(&tmp).unwrap();
+        store.set("phone-1", "clipboard", false).unwrap();
+
+        // A regular file cannot serve as the parent directory for features.json.
+        let blocked_parent = tmp.join("blocked");
+        fs::write(&blocked_parent, b"not a directory").unwrap();
+        store.path = blocked_parent.join(FEATURES_FILE);
+        assert!(store.set("phone-1", "clipboard", true).is_err());
+        assert!(!store.get_or_default("phone-1").clipboard);
+
+        assert!(store.set("phone-2", "clipboard", false).is_err());
+        assert!(!store.all().contains_key("phone-2"));
         let _ = fs::remove_dir_all(&tmp);
     }
 }

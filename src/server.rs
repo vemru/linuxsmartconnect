@@ -37,6 +37,8 @@ const CONTROL_PATH: &str = "/readyfor/";
 const FIRST_MESSAGE_TIMEOUT: Duration = Duration::from_secs(40);
 const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const PING_INTERVAL: Duration = Duration::from_secs(20);
+/// Don't let a peer that stopped reading hold the session pump forever on a write.
+const SESSION_SEND_TIMEOUT: Duration = Duration::from_secs(5);
 /// A session that hasn't produced a single frame (the phone answers our pings) for this long is
 /// dead — the phone left Wi-Fi, or this PC slept — and is dropped so the reconnect loop can run.
 /// Without it a dead TCP link looks "connected" until the kernel gives up (~15 min).
@@ -155,6 +157,8 @@ pub struct Daemon {
     pub cap_overrides: Mutex<serde_json::Map<String, Value>>,
     /// Per-device feature switches.
     pub features: Mutex<crate::features::FeatureStore>,
+    /// Serializes feature writes while allowing session readers to keep using the current snapshot.
+    feature_write_lock: Mutex<()>,
     /// Searchable history of events, transfers, and sessions.
     pub timeline: Arc<crate::timeline::TimelineStore>,
     /// Allow connections from public/non-LAN IPs (by default, non-private IPs are dropped).
@@ -247,6 +251,7 @@ impl Daemon {
             share: std::sync::OnceLock::new(),
             cap_overrides: Mutex::default(),
             features: Mutex::new(features),
+            feature_write_lock: Mutex::default(),
             timeline,
             allow_public: std::sync::atomic::AtomicBool::new(false),
             failed_auth: Mutex::default(),
@@ -255,6 +260,17 @@ impl Daemon {
 
     pub fn is_feature_enabled(&self, phone_id: Option<&str>, feature: &str) -> bool {
         self.features.lock().unwrap().is_enabled(phone_id, feature)
+    }
+
+    /// Persist a private snapshot so session readers never wait on filesystem I/O.
+    pub fn set_feature(&self, device: &str, feature: &str, enabled: bool) -> Result<()> {
+        let _write = self.feature_write_lock.lock().unwrap();
+        let mut updated = self.features.lock().unwrap().clone();
+        updated.set(device, feature, enabled)?;
+        *self.features.lock().unwrap() = updated;
+        // Keep writers ordered so a slow probe cannot publish older settings last.
+        self.refresh_capabilities();
+        Ok(())
     }
 
     pub fn current_features(&self) -> crate::features::DeviceFeatures {
@@ -882,6 +898,10 @@ async fn handle(
     result
 }
 
+fn clipboard_preview(text: &str) -> &str {
+    &text[..text.floor_char_boundary(80.min(text.len()))]
+}
+
 async fn session_loop<S, R>(
     tx: &mut S,
     rx: &mut R,
@@ -913,14 +933,17 @@ where
         tokio::select! {
             msg = rx.next() => match heard(&mut last_heard, msg) {
                 Some(Ok(Message::Text(t))) => {
+                    let parsed = serde_json::from_str::<WsMsg>(&t);
                     log.record("in", &t);
-                    info!(%peer, "{}", summarize(&t));
-                    if let Ok(msg) = serde_json::from_str::<WsMsg>(&t) {
+                    if let Ok(msg) = parsed {
+                        info!(%peer, "{}", summarize(&msg, t.len()));
                         if msg.service_id == SERVICE_MANAGER && msg.data.as_ref().and_then(|d| d.get("cmd")).and_then(Value::as_i64) == Some(6) {
                             daemon.phone_said_bye.store(true, Ordering::SeqCst);
                         }
                         if let Some(d) = msg.data.as_ref() {
-                            let _ = daemon.from_phone.send((msg.service_id, d.clone()));
+                            if daemon.from_phone.receiver_count() > 0 {
+                                let _ = daemon.from_phone.send((msg.service_id, d.clone()));
+                            }
                             daemon.status.apply(msg.service_id, d);
                             if msg.service_id == crate::app_icons::SERVICE_APP_LIST {
                                 crate::app_icons::on_app_list(peer.ip().to_canonical(), d);
@@ -959,7 +982,7 @@ where
                             (clipboard::SERVICE_CLIPBOARD, Some(d)) => {
                                 if daemon.is_feature_enabled(Some(phone_id), "clipboard") {
                                     if let Some(text) = d.get("text").and_then(Value::as_str) {
-                                        let preview = if text.len() > 80 { &text[..80] } else { text };
+                                        let preview = clipboard_preview(text);
                                         let _ = daemon.timeline.append(phone_id, "clipboard", "Clipboard Received", preview, None, "incoming");
                                     }
                                     clip.handle(d, clipboard)
@@ -973,6 +996,8 @@ where
                         if let Some(resp) = resp {
                             send(tx, log, peer, &resp).await?;
                         }
+                    } else {
+                        info!(%peer, "unparsed frame ({} bytes)", t.len());
                     }
                 }
                 Some(Ok(Message::Binary(b))) => {
@@ -997,7 +1022,7 @@ where
                         && let Some(d) = clip.outgoing(&c)
                     {
                         if let Some(text) = d.get("text").and_then(Value::as_str) {
-                            let preview = if text.len() > 80 { &text[..80] } else { text };
+                            let preview = clipboard_preview(text);
                             let _ = daemon.timeline.append(phone_id, "clipboard", "Clipboard Sent", preview, None, "outgoing");
                         }
                         send(tx, log, peer, &WsMsg::outgoing(device_id, clipboard::SERVICE_CLIPBOARD, d)).await?;
@@ -1020,7 +1045,7 @@ where
             }
             _ = daemon.kick.notified() => {
                 info!(%peer, "desktop asked to disconnect");
-                let _ = tx.send(Message::Close(None)).await;
+                let _ = send_frame(tx, Message::Close(None)).await;
                 return Ok(());
             }
             _ = ping.tick() => {
@@ -1028,7 +1053,7 @@ where
                 if silent > PEER_SILENCE_LIMIT {
                     bail!("nothing from the phone for {} s (left Wi-Fi, or this PC slept); dropping the dead link", silent.as_secs());
                 }
-                tx.send(Message::Ping(Vec::new().into())).await?
+                send_frame(tx, Message::Ping(Vec::new().into())).await?
             }
         }
     }
@@ -1045,7 +1070,7 @@ where
     S: futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
 {
     let out = serde_json::to_string(msg)?;
-    tx.send(Message::text(out.clone())).await?;
+    send_frame(tx, Message::text(out.clone())).await?;
     log.record("out", &out);
     let data = msg.data.as_ref();
     let cmd = data
@@ -1053,6 +1078,16 @@ where
         .map(ToString::to_string)
         .unwrap_or_default();
     info!(%peer, "-> svc {} cmd {}", msg.service_id, cmd);
+    Ok(())
+}
+
+async fn send_frame<S>(tx: &mut S, frame: Message) -> Result<()>
+where
+    S: futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
+{
+    timeout(SESSION_SEND_TIMEOUT, tx.send(frame))
+        .await
+        .context("sending a WebSocket frame timed out")??;
     Ok(())
 }
 
@@ -1160,10 +1195,7 @@ fn respond(msg: &WsMsg, device_id: &str) -> Option<WsMsg> {
 
 /// One console line per inbound frame: service id plus whichever command field the
 /// payload uses (`cmd` for most services, `msgId` inside clipboard data).
-fn summarize(text: &str) -> String {
-    let Ok(msg) = serde_json::from_str::<WsMsg>(text) else {
-        return format!("unparsed frame ({} bytes)", text.len());
-    };
+fn summarize(msg: &WsMsg, size: usize) -> String {
     let data = msg.data.as_ref();
     let field = |k: &str| {
         data.and_then(|d| d.get(k))
@@ -1176,7 +1208,7 @@ fn summarize(text: &str) -> String {
         msg.src_service_id,
         field("cmd"),
         field("msgId"),
-        text.len()
+        size
     )
 }
 
@@ -1460,6 +1492,13 @@ mod send_tests {
 #[cfg(test)]
 mod redact_tests {
     use super::*;
+
+    #[test]
+    fn previews_never_split_a_multibyte_character() {
+        let text = format!("{}🎉", "a".repeat(79));
+        assert_eq!(clipboard_preview(&text), "a".repeat(79));
+        assert_eq!(clipboard_preview("हैलो"), "हैलो");
+    }
 
     #[test]
     fn session_log_drops_keys_tokens_passwords_and_personal_text() {

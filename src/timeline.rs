@@ -38,6 +38,19 @@ pub struct TimelineStore {
     pub db_path: PathBuf,
 }
 
+fn read_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<TimelineItem> {
+    Ok(TimelineItem {
+        id: row.get(0)?,
+        ts: row.get(1)?,
+        device: row.get(2)?,
+        kind: row.get(3)?,
+        title: row.get(4)?,
+        detail: row.get(5)?,
+        path: row.get(6)?,
+        direction: row.get(7)?,
+    })
+}
+
 impl TimelineStore {
     fn init_schema(conn: &Connection) -> Result<()> {
         conn.execute_batch(
@@ -145,132 +158,65 @@ impl TimelineStore {
         kind_filter: Option<&str>,
     ) -> Result<Vec<TimelineItem>> {
         let conn = self.conn.lock().unwrap();
-        let mut items = Vec::new();
-
-        if let Some(kind) = kind_filter {
-            let mut stmt = conn.prepare(
-                "SELECT id, ts, device, kind, title, detail, path, direction
-                 FROM timeline
-                 WHERE kind = ?1
-                 ORDER BY ts DESC, id DESC
-                 LIMIT ?2 OFFSET ?3",
-            )?;
-            let rows = stmt.query_map(params![kind, limit as i64, offset as i64], |row| {
-                Ok(TimelineItem {
-                    id: row.get(0)?,
-                    ts: row.get(1)?,
-                    device: row.get(2)?,
-                    kind: row.get(3)?,
-                    title: row.get(4)?,
-                    detail: row.get(5)?,
-                    path: row.get(6)?,
-                    direction: row.get(7)?,
-                })
-            })?;
-            for row in rows {
-                items.push(row?);
-            }
+        // Keep indexed plans for both filtered and unfiltered pages.
+        let sql = if kind_filter.is_some() {
+            "SELECT id, ts, device, kind, title, detail, path, direction
+             FROM timeline WHERE kind = ?3 ORDER BY ts DESC, id DESC LIMIT ?1 OFFSET ?2"
         } else {
-            let mut stmt = conn.prepare(
-                "SELECT id, ts, device, kind, title, detail, path, direction
-                 FROM timeline
-                 ORDER BY ts DESC, id DESC
-                 LIMIT ?1 OFFSET ?2",
-            )?;
-            let rows = stmt.query_map(params![limit as i64, offset as i64], |row| {
-                Ok(TimelineItem {
-                    id: row.get(0)?,
-                    ts: row.get(1)?,
-                    device: row.get(2)?,
-                    kind: row.get(3)?,
-                    title: row.get(4)?,
-                    detail: row.get(5)?,
-                    path: row.get(6)?,
-                    direction: row.get(7)?,
-                })
-            })?;
-            for row in rows {
-                items.push(row?);
-            }
-        }
-
-        Ok(items)
+            "SELECT id, ts, device, kind, title, detail, path, direction
+             FROM timeline ORDER BY ts DESC, id DESC LIMIT ?1 OFFSET ?2"
+        };
+        let mut stmt = conn.prepare_cached(sql)?;
+        let rows = if let Some(kind) = kind_filter {
+            stmt.query_map(params![limit as i64, offset as i64, kind], read_item)?
+        } else {
+            stmt.query_map(params![limit as i64, offset as i64], read_item)?
+        };
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Full-text search across titles and details.
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<TimelineItem>> {
+        self.search_kind(query, limit, None)
+    }
+
+    /// Filter before applying the limit. Otherwise another category can fill the entire page.
+    pub fn search_kind(
+        &self,
+        query: &str,
+        limit: usize,
+        kind: Option<&str>,
+    ) -> Result<Vec<TimelineItem>> {
         let trimmed = query.trim();
         if trimmed.is_empty() {
-            return self.list(limit, 0, None);
+            return self.list(limit, 0, kind);
         }
-
         let conn = self.conn.lock().unwrap();
-        let mut items = Vec::new();
-
-        // Try FTS5 first
-        let fts_result = (|| -> Result<Vec<TimelineItem>> {
-            let mut stmt = conn.prepare(
-                "SELECT t.id, t.ts, t.device, t.kind, t.title, t.detail, t.path, t.direction
-                 FROM timeline_fts f
-                 JOIN timeline t ON f.rowid = t.id
-                 WHERE timeline_fts MATCH ?1
-                 ORDER BY t.ts DESC, t.id DESC
-                 LIMIT ?2",
-            )?;
-            // Sanitize query for FTS5 (quote word tokens)
-            let fts_query = trimmed
-                .split_whitespace()
-                .map(|w| format!("\"{}\"", w.replace('\"', "")))
-                .collect::<Vec<_>>()
-                .join(" ");
-            let rows = stmt.query_map(params![fts_query, limit as i64], |row| {
-                Ok(TimelineItem {
-                    id: row.get(0)?,
-                    ts: row.get(1)?,
-                    device: row.get(2)?,
-                    kind: row.get(3)?,
-                    title: row.get(4)?,
-                    detail: row.get(5)?,
-                    path: row.get(6)?,
-                    direction: row.get(7)?,
-                })
-            })?;
-            let mut res = Vec::new();
-            for r in rows {
-                res.push(r?);
-            }
-            Ok(res)
-        })();
-
-        if let Ok(res) = fts_result {
-            return Ok(res);
-        }
-
-        // Fallback to LIKE query if FTS5 fails or is unavailable
-        let pattern = format!("%{trimmed}%");
-        let mut stmt = conn.prepare(
-            "SELECT id, ts, device, kind, title, detail, path, direction
-             FROM timeline
-             WHERE title LIKE ?1 OR detail LIKE ?1
-             ORDER BY ts DESC, id DESC
-             LIMIT ?2",
-        )?;
-        let rows = stmt.query_map(params![pattern, limit as i64], |row| {
-            Ok(TimelineItem {
-                id: row.get(0)?,
-                ts: row.get(1)?,
-                device: row.get(2)?,
-                kind: row.get(3)?,
-                title: row.get(4)?,
-                detail: row.get(5)?,
-                path: row.get(6)?,
-                direction: row.get(7)?,
-            })
+        let fetch = |sql: &str, pattern: String| -> rusqlite::Result<Vec<TimelineItem>> {
+            let mut stmt = conn.prepare_cached(sql)?;
+            stmt.query_map(params![pattern, limit as i64, kind], read_item)?
+                .collect()
+        };
+        let words = trimmed
+            .split_whitespace()
+            .map(|w| format!("\"{}\"", w.replace('"', "")))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let items = fetch(
+            "SELECT t.id, t.ts, t.device, t.kind, t.title, t.detail, t.path, t.direction
+             FROM timeline_fts f JOIN timeline t ON f.rowid = t.id
+             WHERE timeline_fts MATCH ?1 AND (?3 IS NULL OR t.kind = ?3)
+             ORDER BY t.ts DESC, t.id DESC LIMIT ?2",
+            words,
+        )
+        .or_else(|_| {
+            fetch(
+                "SELECT id, ts, device, kind, title, detail, path, direction
+             FROM timeline WHERE (title LIKE ?1 OR detail LIKE ?1) AND (?3 IS NULL OR kind = ?3)
+             ORDER BY ts DESC, id DESC LIMIT ?2",
+                format!("%{trimmed}%"),
+            )
         })?;
-        for r in rows {
-            items.push(r?);
-        }
-
         Ok(items)
     }
 
@@ -299,6 +245,22 @@ impl TimelineStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kind_filter_precedes_search_limit() {
+        let store = TimelineStore::open_in_memory().unwrap();
+        for kind in ["file", "notification", "clipboard"] {
+            store
+                .append("phone", kind, "picnic", "", None, "incoming")
+                .unwrap();
+        }
+        for query in ["picnic", ""] {
+            let items = store.search_kind(query, 1, Some("file")).unwrap();
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0].kind, "file");
+        }
+        assert_eq!(store.search("picnic", 1).unwrap()[0].kind, "clipboard");
+    }
 
     #[test]
     fn test_timeline_append_search_prune() {

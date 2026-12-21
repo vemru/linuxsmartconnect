@@ -171,7 +171,7 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) -> Result<()> {
                     }
                 }
             }
-            let reply = json_command(&daemon, &v);
+            let reply = json_command(daemon.clone(), &v).await;
             wr.write_all(format!("{reply}\n").as_bytes()).await?;
             continue;
         }
@@ -247,9 +247,15 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) -> Result<()> {
                                 continue;
                             }
                         };
-                        match daemon.features.lock().unwrap().set(&dev_id, feat, enabled) {
+                        match persist_feature(
+                            daemon.clone(),
+                            dev_id.clone(),
+                            (*feat).to_owned(),
+                            enabled,
+                        )
+                        .await
+                        {
                             Ok(()) => {
-                                daemon.refresh_capabilities();
                                 json!({ "ok": true, "message": format!("feature {feat} set to {enabled} for {dev_id}") }).to_string()
                             }
                             Err(e) => {
@@ -308,7 +314,7 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) -> Result<()> {
                 if paths.is_empty() {
                     json!({ "ok": false, "message": "usage: send_file <path>..." }).to_string()
                 } else {
-                    match daemon.send_files(&paths) {
+                    match offer_files(daemon.clone(), paths).await {
                         Ok((task_id, count)) => json!({ "ok": true, "message": format!("offered {count} file(s) to phone"), "taskId": task_id }).to_string(),
                         Err(e) => json!({ "ok": false, "message": format!("{e:#}") }).to_string(),
                     }
@@ -364,7 +370,7 @@ fn resolve_device_id(daemon: &Daemon, device_input: &str) -> String {
     input.to_string()
 }
 
-fn json_command(daemon: &Daemon, v: &serde_json::Value) -> String {
+async fn json_command(daemon: Arc<Daemon>, v: &serde_json::Value) -> String {
     let s = |k: &str| {
         v.get(k)
             .and_then(serde_json::Value::as_str)
@@ -446,21 +452,20 @@ fn json_command(daemon: &Daemon, v: &serde_json::Value) -> String {
         }
         "feature.get" => {
             let dev = s("device");
-            let dev_id = resolve_device_id(daemon, dev);
+            let dev_id = resolve_device_id(&daemon, dev);
             let feats = daemon.features.lock().unwrap().get_or_default(&dev_id);
             json!({ "ok": true, "device": dev_id, "features": feats }).to_string()
         }
         "feature.set" => {
             let dev = s("device");
-            let dev_id = resolve_device_id(daemon, dev);
-            let feat = s("feature");
+            let dev_id = resolve_device_id(&daemon, dev);
+            let feat = s("feature").to_owned();
             let enabled = v
                 .get("enabled")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(true);
-            match daemon.features.lock().unwrap().set(&dev_id, feat, enabled) {
+            match persist_feature(daemon.clone(), dev_id.clone(), feat.clone(), enabled).await {
                 Ok(()) => {
-                    daemon.refresh_capabilities();
                     json!({ "ok": true, "message": format!("feature {feat} set to {enabled} for {dev_id}") }).to_string()
                 }
                 Err(e) => json!({ "ok": false, "message": format!("{e:#}") }).to_string(),
@@ -497,7 +502,11 @@ fn json_command(daemon: &Daemon, v: &serde_json::Value) -> String {
                 .and_then(serde_json::Value::as_u64)
                 .unwrap_or(50) as usize;
             let query = s("query");
-            match daemon.timeline.search(query, limit) {
+            let kind = v
+                .get("kind")
+                .and_then(serde_json::Value::as_str)
+                .filter(|k| !k.is_empty() && *k != "all");
+            match daemon.timeline.search_kind(query, limit, kind) {
                 Ok(items) => json!({ "ok": true, "items": items }).to_string(),
                 Err(e) => json!({ "ok": false, "message": format!("{e:#}") }).to_string(),
             }
@@ -530,7 +539,7 @@ fn json_command(daemon: &Daemon, v: &serde_json::Value) -> String {
             if paths.is_empty() {
                 return json!({ "ok": false, "message": "send_file needs a non-empty 'paths' array" }).to_string();
             }
-            match daemon.send_files(&paths) {
+            match offer_files(daemon.clone(), paths).await {
                 Ok((task_id, count)) => json!({ "ok": true, "message": format!("offered {count} file(s) to phone"), "taskId": task_id }).to_string(),
                 Err(e) => json!({ "ok": false, "message": format!("{e:#}") }).to_string(),
             }
@@ -579,7 +588,7 @@ fn json_command(daemon: &Daemon, v: &serde_json::Value) -> String {
         }
         // {"cmd":"sms_threads"}: (re)sync SMS from the phone; returns the cached conversation list.
         "sms_threads" => {
-            crate::sms::request_sync(daemon);
+            crate::sms::request_sync(&daemon);
             let st = crate::sms::store().lock().unwrap();
             json!({ "ok": true, "enabled": st.enabled(), "threads": st.threads() }).to_string()
         }
@@ -642,6 +651,29 @@ fn json_command(daemon: &Daemon, v: &serde_json::Value) -> String {
     }
 }
 
+/// Directory enumeration, file reads and ZIP creation can take seconds.
+async fn offer_files(
+    daemon: Arc<Daemon>,
+    paths: Vec<std::path::PathBuf>,
+) -> Result<(String, usize)> {
+    tokio::task::spawn_blocking(move || daemon.send_files(&paths))
+        .await
+        .context("file preparation worker failed")?
+}
+
+/// Feature persistence and capability probing use synchronous file and process APIs. Keep that
+/// work off the Tokio control-socket workers, and release the feature mutex before refresh.
+async fn persist_feature(
+    daemon: Arc<Daemon>,
+    device: String,
+    feature: String,
+    enabled: bool,
+) -> Result<()> {
+    tokio::task::spawn_blocking(move || daemon.set_feature(&device, &feature, enabled))
+        .await
+        .context("feature update worker failed")?
+}
+
 /// Client side: send one command to the running daemon and print its JSON answer
 /// (`subscribe` keeps printing until interrupted).
 pub async fn request(cmd: &str) -> Result<()> {
@@ -682,6 +714,69 @@ mod tests {
     use super::*;
     use crate::proto::SERVICE_LOCAL_EVENTS;
     use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "sc-control-test-{}-{}",
+                std::process::id(),
+                rand::random::<u64>()
+            ));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn test_daemon(dir: &Path) -> Arc<Daemon> {
+        let identity =
+            crate::identity::Identity::load_or_create(dir, Some("test-pc".into())).unwrap();
+        Arc::new(Daemon::new(
+            identity,
+            crate::pairing::PairingStore::load(dir).unwrap(),
+            0,
+            vec!["127.0.0.1".parse().unwrap()],
+            Duration::from_secs(60),
+            crate::server::QrOutput {
+                invert: true,
+                svg_path: dir.join("qr.svg"),
+            },
+            dir.join("sessions"),
+            None,
+        ))
+    }
+
+    async fn command_with_deadline(daemon: Arc<Daemon>, command: &str) -> serde_json::Value {
+        let (server, client) = UnixStream::pair().unwrap();
+        let server_task = tokio::spawn(handle(daemon, server));
+        let (read, mut write) = client.into_split();
+        write
+            .write_all(format!("{command}\n").as_bytes())
+            .await
+            .unwrap();
+        let mut lines = BufReader::new(read).lines();
+        let line = tokio::time::timeout(Duration::from_secs(10), lines.next_line())
+            .await
+            .expect("control command exceeded its deadline")
+            .unwrap()
+            .expect("control command closed without a reply");
+        drop(lines);
+        drop(write);
+        tokio::time::timeout(Duration::from_secs(1), server_task)
+            .await
+            .expect("control handler did not stop after the client disconnected")
+            .unwrap()
+            .unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
 
     fn mode(p: &std::path::Path) -> u32 {
         std::fs::metadata(p).unwrap().permissions().mode() & 0o777
@@ -705,6 +800,28 @@ mod tests {
         // SO_PEERCRED on a real socket pair reports this process's uid.
         let (a, _b) = UnixStream::pair().unwrap();
         assert!(same_user(a.peer_cred().unwrap().uid()));
+    }
+
+    #[tokio::test]
+    async fn text_feature_set_command_replies_without_deadlocking() {
+        let dir = TestDir::new();
+        let daemon = test_daemon(&dir.0);
+        let reply = command_with_deadline(daemon.clone(), "feature phone-1 clipboard off").await;
+        assert_eq!(reply["ok"], true);
+        assert!(!daemon.is_feature_enabled(Some("phone-1"), "clipboard"));
+    }
+
+    #[tokio::test]
+    async fn json_feature_set_command_replies_without_deadlocking() {
+        let dir = TestDir::new();
+        let daemon = test_daemon(&dir.0);
+        let reply = command_with_deadline(
+            daemon.clone(),
+            r#"{"cmd":"feature.set","device":"phone-1","feature":"clipboard","enabled":false}"#,
+        )
+        .await;
+        assert_eq!(reply["ok"], true);
+        assert!(!daemon.is_feature_enabled(Some("phone-1"), "clipboard"));
     }
 
     #[test]
