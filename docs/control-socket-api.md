@@ -260,6 +260,9 @@ Sensitive features (`cross_control`, `storage_mount`, `folder_share`) default to
 ### `timeline`
 
 Use `timeline`, `timeline <kind>` or `timeline search <words>` for recent activity.
+On the command line, both `smartconnectd timeline --json search photo` and
+`smartconnectd timeline search photo --json` search for the same word. Use
+`smartconnectd timeline search -- --json` to search for the literal flag.
 The JSON form can combine a search with a type filter. For example,
 `{"cmd":"timeline.search","query":"photo","kind":"file","limit":20}` returns up to 20
 matching file events, newest first. The daemon applies the type filter before the limit.

@@ -102,7 +102,6 @@ enum Cmd {
     /// View or search the transfer and event timeline.
     Timeline {
         /// Optional search query or filter ("search <query>", "clear", "file", "clipboard", etc.).
-        #[arg(trailing_var_arg = true)]
         args: Vec<String>,
         /// Output formatted as JSON.
         #[arg(long)]
@@ -617,4 +616,25 @@ fn default_state_dir() -> PathBuf {
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
         .unwrap_or_else(|| PathBuf::from("."));
     base.join("smartconnect-linux")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timeline_json_flag_is_not_part_of_the_search() {
+        for args in [
+            ["timeline", "search", "test", "file", "--json"],
+            ["timeline", "--json", "search", "test", "file"],
+        ] {
+            let parsed =
+                Args::try_parse_from(std::iter::once("smartconnectd").chain(args)).unwrap();
+            let Some(Cmd::Timeline { args, json }) = parsed.command else {
+                panic!("expected timeline command");
+            };
+            assert!(json);
+            assert_eq!(args, ["search", "test", "file"]);
+        }
+    }
 }
