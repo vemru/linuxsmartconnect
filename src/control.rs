@@ -178,16 +178,8 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) -> Result<()> {
         let reply = match line.trim() {
             "" => continue,
             "status" => daemon.status.snapshot(),
-            "capabilities" => {
-                let caps = daemon.evaluate_current_capabilities();
-                json!({ "ok": true, "capabilities": caps }).to_string()
-            }
-            "doctor" => {
-                let report = crate::doctor::run_diagnostics(&crate::doctor::LiveDoctorProber::new(
-                    daemon.is_connected(),
-                ));
-                json!({ "ok": true, "report": report }).to_string()
-            }
+            "capabilities" => SystemQuery::Capabilities.reply(daemon.clone()).await,
+            "doctor" => SystemQuery::Doctor.reply(daemon.clone()).await,
             "subscribe" => {
                 let mut changes = daemon.status.subscribe();
                 wr.write_all(format!("{}\n", daemon.status.snapshot()).as_bytes())
@@ -446,10 +438,8 @@ async fn json_command(daemon: Arc<Daemon>, v: &serde_json::Value) -> String {
         }
         // {"cmd":"notif_mute","pkg":"com.example","mute":true|false}: per-app mute list (no pkg: list it).
         "notif_mute" => crate::notifications::mute_command(v).to_string(),
-        "capabilities" => {
-            let caps = daemon.evaluate_current_capabilities();
-            json!({ "ok": true, "capabilities": caps }).to_string()
-        }
+        "capabilities" => SystemQuery::Capabilities.reply(daemon).await,
+        "doctor" => SystemQuery::Doctor.reply(daemon).await,
         "feature.get" => {
             let dev = s("device");
             let dev_id = resolve_device_id(&daemon, dev);
@@ -474,12 +464,6 @@ async fn json_command(daemon: Arc<Daemon>, v: &serde_json::Value) -> String {
         "feature.list" => {
             let all = daemon.features.lock().unwrap().all().clone();
             json!({ "ok": true, "devices": all }).to_string()
-        }
-        "doctor" => {
-            let report = crate::doctor::run_diagnostics(&crate::doctor::LiveDoctorProber::new(
-                daemon.is_connected(),
-            ));
-            json!({ "ok": true, "report": report }).to_string()
         }
         "timeline.list" => {
             let limit = v
@@ -648,6 +632,31 @@ async fn json_command(daemon: Arc<Daemon>, v: &serde_json::Value) -> String {
         other => {
             json!({ "ok": false, "message": format!("unknown command {other:?}") }).to_string()
         }
+    }
+}
+
+/// Both control protocols use the same replies and keep subprocesses off Tokio workers.
+enum SystemQuery {
+    Capabilities,
+    Doctor,
+}
+
+impl SystemQuery {
+    async fn reply(self, daemon: Arc<Daemon>) -> String {
+        tokio::task::spawn_blocking(move || match self {
+            Self::Capabilities => {
+                let caps = daemon.evaluate_current_capabilities();
+                json!({ "ok": true, "capabilities": caps })
+            }
+            Self::Doctor => {
+                let prober = crate::doctor::LiveDoctorProber::new(daemon.is_connected());
+                let report = crate::doctor::run_diagnostics(&prober);
+                json!({ "ok": true, "report": report })
+            }
+        })
+        .await
+        .unwrap_or_else(|e| json!({ "ok": false, "message": format!("system probe failed: {e}") }))
+        .to_string()
     }
 }
 

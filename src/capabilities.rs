@@ -13,6 +13,8 @@
 
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -101,6 +103,36 @@ impl LiveProber {
     }
 }
 
+/// Cache only the two plugins used by the desktop. A newly installed plugin must
+/// be detected on the very next request, and a removal within a few seconds.
+#[derive(Default)]
+struct PluginCache {
+    webrtcbin: Mutex<Option<Instant>>,
+    pipewiresink: Mutex<Option<Instant>>,
+}
+
+impl PluginCache {
+    const TTL: Duration = Duration::from_secs(10);
+
+    fn available(&self, element: &str, now: Instant, inspect: impl FnOnce() -> bool) -> bool {
+        let slot = match element {
+            "webrtcbin" => &self.webrtcbin,
+            "pipewiresink" => &self.pipewiresink,
+            _ => return inspect(),
+        };
+        let last = *slot.lock().unwrap();
+        if last.is_some_and(|t| now.saturating_duration_since(t) < Self::TTL) {
+            return true;
+        }
+        // Concurrent misses may inspect twice. Never wait on a process with a lock held.
+        if !inspect() {
+            return false;
+        }
+        *slot.lock().unwrap() = Some(now);
+        true
+    }
+}
+
 fn which_in_path(binary: &str) -> bool {
     let Some(path_var) = std::env::var_os("PATH") else {
         return false;
@@ -141,14 +173,16 @@ impl SystemProber for LiveProber {
     }
 
     fn has_gstreamer_element(&self, element: &str) -> bool {
-        Command::new("gst-inspect-1.0")
-            .arg(element)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
+        static PLUGINS: LazyLock<PluginCache> = LazyLock::new(PluginCache::default);
+        PLUGINS.available(element, Instant::now(), || {
+            Command::new("gst-inspect-1.0")
+                .arg(element)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        })
     }
 
     fn is_v4l2loopback_loaded(&self) -> bool {
@@ -188,11 +222,6 @@ impl SystemProber for LiveProber {
     }
 }
 
-/// Evaluates capabilities using the given prober.
-pub fn evaluate_capabilities<P: SystemProber>(prober: &P) -> Capabilities {
-    evaluate_capabilities_with_features(prober, None)
-}
-
 fn apply_feature_flag(status: FeatureStatus, enabled: bool) -> FeatureStatus {
     if !enabled {
         FeatureStatus::unavailable(
@@ -204,11 +233,29 @@ fn apply_feature_flag(status: FeatureStatus, enabled: bool) -> FeatureStatus {
     }
 }
 
-/// Evaluates capabilities with optional per-device feature switches applied.
-pub fn evaluate_capabilities_with_features<P: SystemProber>(
-    prober: &P,
-    features: Option<&crate::features::DeviceFeatures>,
-) -> Capabilities {
+impl Capabilities {
+    /// Probe on a blocking worker before reading the latest per-device switches.
+    pub async fn probe(connected: bool) -> Result<Self, tokio::task::JoinError> {
+        tokio::task::spawn_blocking(move || evaluate_capabilities(&LiveProber::new(connected)))
+            .await
+    }
+
+    pub fn with_features(self, f: &crate::features::DeviceFeatures) -> Self {
+        Self {
+            mirror: apply_feature_flag(self.mirror, f.mirror),
+            webcam: apply_feature_flag(self.webcam, f.webcam),
+            app_streaming: apply_feature_flag(self.app_streaming, f.app_streaming),
+            cross_control: apply_feature_flag(self.cross_control, f.cross_control),
+            phone_display: apply_feature_flag(self.phone_display, f.phone_display),
+            storage_mount: apply_feature_flag(self.storage_mount, f.storage_mount),
+            folder_share: apply_feature_flag(self.folder_share, f.folder_share),
+            clipboard: apply_feature_flag(self.clipboard, f.clipboard),
+            notifications: apply_feature_flag(self.notifications, f.notifications),
+        }
+    }
+}
+
+pub fn evaluate_capabilities<P: SystemProber>(prober: &P) -> Capabilities {
     let connected = prober.is_phone_connected();
     let graphical = prober.has_graphical_session();
     let has_webrtcbin = prober.has_gstreamer_element("webrtcbin");
@@ -394,42 +441,6 @@ pub fn evaluate_capabilities_with_features<P: SystemProber>(
         FeatureStatus::available()
     };
 
-    let (
-        mirror,
-        webcam,
-        app_streaming,
-        cross_control,
-        phone_display,
-        storage_mount,
-        folder_share,
-        clipboard,
-        notifications,
-    ) = if let Some(f) = features {
-        (
-            apply_feature_flag(mirror, f.mirror),
-            apply_feature_flag(webcam, f.webcam),
-            apply_feature_flag(app_streaming, f.app_streaming),
-            apply_feature_flag(cross_control, f.cross_control),
-            apply_feature_flag(phone_display, f.phone_display),
-            apply_feature_flag(storage_mount, f.storage_mount),
-            apply_feature_flag(folder_share, f.folder_share),
-            apply_feature_flag(clipboard, f.clipboard),
-            apply_feature_flag(notifications, f.notifications),
-        )
-    } else {
-        (
-            mirror,
-            webcam,
-            app_streaming,
-            cross_control,
-            phone_display,
-            storage_mount,
-            folder_share,
-            clipboard,
-            notifications,
-        )
-    };
-
     Capabilities {
         mirror,
         webcam,
@@ -446,6 +457,31 @@ pub fn evaluate_capabilities_with_features<P: SystemProber>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugin_success_expires_even_with_frequent_hits() {
+        let cache = PluginCache::default();
+        let now = Instant::now();
+        assert!(cache.available("webrtcbin", now, || {
+            assert!(cache.webrtcbin.try_lock().is_ok());
+            true
+        }));
+        let halfway = now + PluginCache::TTL / 2;
+        assert!(cache.available("webrtcbin", halfway, || panic!("cache miss")));
+        assert!(!cache.available("webrtcbin", now + PluginCache::TTL, || false));
+    }
+
+    #[test]
+    fn plugin_misses_are_retried_and_only_known_plugins_are_cached() {
+        let cache = PluginCache::default();
+        let now = Instant::now();
+        assert!(cache.available("webrtcbin", now, || true));
+        assert!(!cache.available("pipewiresink", now, || false));
+        assert!(cache.available("pipewiresink", now, || true));
+        assert!(cache.available("pipewiresink", now, || panic!("cache miss")));
+        assert!(cache.available("other", now, || true));
+        assert!(!cache.available("other", now, || false));
+    }
 
     struct MockProber {
         connected: bool,
@@ -616,7 +652,7 @@ mod tests {
             ..Default::default()
         };
 
-        let caps = evaluate_capabilities_with_features(&prober, Some(&features));
+        let caps = evaluate_capabilities(&prober).with_features(&features);
         assert!(!caps.clipboard.is_available());
         assert_eq!(caps.clipboard.reason(), Some("disabled in settings"));
         assert_eq!(caps.clipboard.fix_hint(), Some("Enable in Settings"));

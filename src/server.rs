@@ -23,6 +23,7 @@ use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, 
 use tokio_tungstenite::tungstenite::http::StatusCode;
 use tracing::{debug, error, info, warn};
 
+use crate::capabilities::{Capabilities, LiveProber, evaluate_capabilities};
 use crate::clipboard::{self, LocalClipboard};
 use crate::discovery;
 use crate::identity::{self, Identity};
@@ -273,25 +274,29 @@ impl Daemon {
         Ok(())
     }
 
-    pub fn current_features(&self) -> crate::features::DeviceFeatures {
-        let phone_id = self.status.device_id();
-        self.features
+    fn for_device(&self, caps: Capabilities, device: Option<&str>) -> Capabilities {
+        let features = self
+            .features
             .lock()
             .unwrap()
-            .get_for_optional_device(phone_id.as_deref())
+            .get_for_optional_device(device);
+        caps.with_features(&features)
     }
 
-    pub fn evaluate_current_capabilities(&self) -> crate::capabilities::Capabilities {
-        let feats = self.current_features();
-        crate::capabilities::evaluate_capabilities_with_features(
-            &crate::capabilities::LiveProber::new(self.is_connected()),
-            Some(&feats),
-        )
+    pub fn evaluate_current_capabilities(&self) -> Capabilities {
+        let caps = evaluate_capabilities(&LiveProber::new(self.is_connected()));
+        self.for_device(caps, self.status.device_id().as_deref())
     }
 
-    pub fn refresh_capabilities(&self) {
-        let caps = self.evaluate_current_capabilities();
-        self.status.update(|s| s.capabilities = Some(caps));
+    fn refresh_capabilities(&self) {
+        let connected = self.is_connected();
+        let caps = evaluate_capabilities(&LiveProber::new(connected));
+        self.status.update(|s| {
+            // A connect/disconnect may have completed during the probe.
+            if connected == s.connected {
+                s.capabilities = Some(self.for_device(caps, s.device_id.as_deref()));
+            }
+        });
     }
 
     pub fn set_allow_public(&self, allow: bool) {
@@ -833,13 +838,9 @@ async fn handle(
     tx.send(Message::text(out.clone())).await?;
     log.record("out", &out);
 
+    let caps = Capabilities::probe(true).await?;
     daemon.active_sessions.fetch_add(1, Ordering::SeqCst);
     let name = hello.device_name.map(str::to_owned);
-    let feats = daemon.features.lock().unwrap().get_or_default(&stable_id);
-    let caps = crate::capabilities::evaluate_capabilities_with_features(
-        &crate::capabilities::LiveProber::new(true),
-        Some(&feats),
-    );
     daemon.status.update(|s| {
         s.connected = true;
         s.paired = true;
@@ -847,7 +848,7 @@ async fn handle(
         s.name = name.clone().or(s.name.take());
         s.pc_address = local_ip.or(s.pc_address.take());
         s.phone_address = Some(peer.ip().to_canonical().to_string());
-        s.capabilities = Some(caps);
+        s.capabilities = Some(daemon.for_device(caps, Some(&stable_id)));
     });
     let phone_label = name.as_deref().unwrap_or("Phone");
     let _ = daemon.timeline.append(
@@ -864,15 +865,15 @@ async fn handle(
     daemon.phone_said_bye.store(false, Ordering::SeqCst);
     let result = session_loop(&mut tx, &mut rx, &mut log, peer, &daemon, &stable_id).await;
     if daemon.active_sessions.fetch_sub(1, Ordering::SeqCst) == 1 {
-        let feats = daemon.features.lock().unwrap().get_or_default(&stable_id);
-        let caps = crate::capabilities::evaluate_capabilities_with_features(
-            &crate::capabilities::LiveProber::new(false),
-            Some(&feats),
-        );
+        // Always clear the disconnected session even if a system probe failed.
+        let caps = Capabilities::probe(false).await.ok();
+        if daemon.is_connected() {
+            return result;
+        }
         daemon.status.update(|s| {
             s.connected = false;
             s.device_id = None;
-            s.capabilities = Some(caps);
+            s.capabilities = caps.map(|caps| daemon.for_device(caps, Some(&stable_id)));
         });
         daemon.status.clear_calls();
         if let Some(notifier) = daemon.notifier.get() {
