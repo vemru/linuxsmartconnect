@@ -20,6 +20,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The
 
 - Prevent settings writes from hanging the daemon. Report save errors and restore the previous switch state.
 - Check current device permissions before auto-mounting storage or sharing a folder.
+- Stop pending and active desktop mounts when access is revoked, and clear the Photos view.
 - Apply the Timeline activity filter before limiting results and confirm before clearing history.
 - Parse `--json` after a Timeline search as an output option so it no longer changes the results.
 - Keep notification reply focus during sends and ignore a second submission while the first is pending.

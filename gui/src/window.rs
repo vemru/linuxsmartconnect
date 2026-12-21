@@ -54,6 +54,7 @@ pub struct Ui {
     display: Rc<DisplayPage>,
     cross: Rc<CrossControlPage>,
     files: Rc<FilesPage>,
+    photos: Rc<crate::photos::PhotosPage>,
     diagnostics: Rc<crate::diagnostics::DiagnosticsPage>,
     settings: Rc<crate::settings::SettingsPage>,
     /// The ringing / active call window (independent of the main window).
@@ -389,6 +390,7 @@ impl Ui {
             display,
             cross,
             files,
+            photos,
             diagnostics,
             settings,
             call_window,
@@ -439,7 +441,7 @@ impl Ui {
                 Some("phone") => ui.load_muted(),
                 Some("apps") => ui.apps.shown(),
                 Some("display") => ui.cross.refresh(),
-                Some("photos") => photos.reload(),
+                Some("photos") => ui.photos.reload(),
                 Some("timeline") => timeline.reload(),
                 Some("diagnostics") => ui.diagnostics.run_checks(),
                 Some("settings") => ui.settings.load_features(),
@@ -1142,6 +1144,10 @@ impl Ui {
         );
         self.cross.set_connected(connected);
         self.files.update(connected, caps);
+        self.photos.update_storage(
+            caps.and_then(|caps| caps.storage_mount.storage_hint("Phone Storage Mount")),
+            self.views.visible_child_name().as_deref() == Some("photos"),
+        );
         self.refresh_webcam_status();
     }
 

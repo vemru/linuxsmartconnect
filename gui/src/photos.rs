@@ -59,6 +59,7 @@ pub struct PhotosPage {
     scrolled: gtk::ScrolledWindow,
     photos: RefCell<Vec<PhotoItem>>,
     page: Cell<usize>,
+    storage_blocked: Cell<bool>,
     request_generation: Cell<u64>,
     thumbnail_generation: Cell<u64>,
 }
@@ -179,6 +180,7 @@ impl PhotosPage {
             scrolled,
             photos: RefCell::new(Vec::new()),
             page: Cell::new(0),
+            storage_blocked: Cell::new(false),
             request_generation: Cell::new(0),
             thumbnail_generation: Cell::new(0),
         });
@@ -250,6 +252,22 @@ impl PhotosPage {
                 page.copy_selected();
             }
         });
+    }
+
+    /// Revoke pending scan and thumbnail results before the mount disappears.
+    pub fn update_storage(self: &Rc<Self>, reason: Option<String>, visible: bool) {
+        let was_blocked = self.storage_blocked.replace(reason.is_some());
+        if let Some(reason) = reason {
+            self.request_generation
+                .set(self.request_generation.get().wrapping_add(1));
+            self.refresh_btn.set_sensitive(false);
+            self.set_status_page("Phone storage unavailable", &reason, "Access required");
+        } else if was_blocked {
+            self.refresh_btn.set_sensitive(true);
+            if visible {
+                self.reload();
+            }
+        }
     }
 
     /// The parent calls this when the Photos tab is first opened and on later visits.

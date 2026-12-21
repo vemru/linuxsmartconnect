@@ -245,6 +245,11 @@ enum Phase {
     Mounted,
 }
 
+enum UnmountReason {
+    Manual,
+    AccessRevoked,
+}
+
 struct State {
     connected: bool,
     phase: Phase,
@@ -541,7 +546,7 @@ impl FilesPage {
         let weak = Rc::downgrade(self);
         self.unmount.connect_clicked(move |_| {
             if let Some(p) = weak.upgrade() {
-                p.unmount();
+                p.unmount(UnmountReason::Manual);
             }
         });
         let weak = Rc::downgrade(self);
@@ -568,7 +573,7 @@ impl FilesPage {
     pub fn update(self: &Rc<Self>, connected: bool, caps: Option<&crate::daemon::Capabilities>) {
         self.share
             .update(connected, caps.map(|c| c.folder_share.clone()));
-        let became_available = {
+        let (became_available, revoked) = {
             let mut st = self.st.borrow_mut();
             let was = st.can_mount();
             st.connected = connected;
@@ -576,8 +581,15 @@ impl FilesPage {
             if !connected {
                 st.auto_suppressed = false;
             }
-            !was && st.can_mount()
+            (
+                !was && st.can_mount(),
+                connected && !st.can_mount() && st.child.is_some(),
+            )
         };
+        if revoked {
+            self.unmount(UnmountReason::AccessRevoked);
+            return;
+        }
         self.refresh();
         if became_available {
             self.maybe_auto_remount();
@@ -800,7 +812,13 @@ impl FilesPage {
         glib::spawn_future_local(async move {
             let (health, quick) = probe_async(dir, deep).await;
             let Some(p) = weak.upgrade() else { return };
-            p.st.borrow_mut().probing = false;
+            {
+                let mut st = p.st.borrow_mut();
+                st.probing = false;
+                if st.busy || st.phase != Phase::Mounted {
+                    return;
+                }
+            }
             p.apply_health(health, quick);
             if let Some(then) = then {
                 then(&p, health);
@@ -883,20 +901,32 @@ impl FilesPage {
 
     // ── Unmount ───────────────────────────────────────────────────────────────
 
-    fn unmount(self: &Rc<Self>) {
-        let (dir, child) = {
+    fn unmount(self: &Rc<Self>, reason: UnmountReason) {
+        let (dir, child, mounting) = {
             let mut st = self.st.borrow_mut();
-            if st.phase != Phase::Mounted || st.busy {
+            if st.phase == Phase::Unmounted || st.busy {
                 return;
             }
             st.busy = true;
-            st.auto_suppressed = true; // don't auto-remount right after a manual unmount
-            (st.dir.clone(), st.child.take())
+            st.open_after = None;
+            st.auto_suppressed = matches!(reason, UnmountReason::Manual);
+            (st.dir.clone(), st.child.take(), st.phase == Phase::Mounting)
         };
         self.refresh();
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let result = gio::spawn_blocking(move || {
+                // A pending helper can still finish mounting while we stop it.
+                // Reap it first in that case, then remove any leftover mount.
+                if mounting {
+                    if let Some(child) = child {
+                        Self::reap_child(child);
+                    }
+                    if is_stale(&dir) || is_mountpoint(&dir) {
+                        fusermount_unmount(&dir)?;
+                    }
+                    return Ok(());
+                }
                 let result = fusermount_unmount(&dir);
                 if let Some(child) = child {
                     Self::reap_child(child);
@@ -918,6 +948,8 @@ impl FilesPage {
             }
             p.banner.set_revealed(false);
             p.refresh();
+            // The user may already have restored permission during shutdown.
+            p.maybe_auto_remount();
         });
     }
 
@@ -1073,13 +1105,17 @@ impl FilesPage {
             Phase::Mounting => "Mounting…",
             Phase::Mounted => "Phone storage mounted",
         });
+        let blocked = st
+            .mount_cap
+            .as_ref()
+            .and_then(|cap| cap.storage_hint("Phone Storage Mount"));
         self.detail.set_label(&match p {
             Phase::Unmounted if !st.connected => {
                 "Connect your phone to mount its storage.".to_owned()
             }
-            Phase::Unmounted => {
+            Phase::Unmounted => blocked.clone().unwrap_or_else(|| {
                 "Mount the phone's storage to browse its files from this PC.".to_owned()
-            }
+            }),
             Phase::Mounting => "Connecting to your phone…".to_owned(),
             Phase::Mounted => match st.health {
                 Health::Offline => format!(
@@ -1095,11 +1131,7 @@ impl FilesPage {
         self.mount.set_visible(!mounted);
         self.mount
             .set_label(if mounting { "Mounting…" } else { "Mount" });
-        let tooltip = st
-            .mount_cap
-            .as_ref()
-            .and_then(crate::daemon::FeatureStatus::unavailable_message);
-        self.mount.set_tooltip_text(tooltip.as_deref());
+        self.mount.set_tooltip_text(blocked.as_deref());
         self.mount
             .set_sensitive(st.can_mount() && *p == Phase::Unmounted && !st.busy);
 

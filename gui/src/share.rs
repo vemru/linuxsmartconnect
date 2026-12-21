@@ -506,7 +506,7 @@ impl ShareSection {
             .borrow()
             .cap
             .as_ref()
-            .and_then(crate::daemon::FeatureStatus::unavailable_message);
+            .and_then(|cap| cap.storage_hint("Folder Share"));
         let cap_ok = tooltip.is_none();
         self.switch.set_sensitive(cap_ok || self.switch.is_active());
         self.switch.set_tooltip_text(tooltip.as_deref());
@@ -535,8 +535,8 @@ impl ShareSection {
                 "Off".to_owned()
             } else if !st.connected {
                 "Starts when the phone connects".to_owned()
-            } else if !cap_ok {
-                "Unavailable · Check phone settings".to_owned()
+            } else if let Some(hint) = tooltip {
+                hint
             } else {
                 "Starting…".to_owned()
             }

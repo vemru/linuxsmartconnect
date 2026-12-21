@@ -53,6 +53,15 @@ impl FeatureStatus {
         matches!(self, Self::Available)
     }
 
+    pub fn storage_hint(&self, setting: &str) -> Option<String> {
+        match self {
+            Self::Unavailable { reason, .. } if reason == "disabled in settings" => {
+                Some(format!("Turn on {setting} in Settings to allow access."))
+            }
+            _ => self.unavailable_message(),
+        }
+    }
+
     pub fn unavailable_message(&self) -> Option<String> {
         match self {
             Self::Available => None,

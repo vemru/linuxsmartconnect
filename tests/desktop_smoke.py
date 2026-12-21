@@ -196,7 +196,25 @@ def storage_checks(home, binary, fixture):
     settings.write_text(json.dumps({"files": {"autoMount": True, "share": True}}))
     requests = home / "requests"
     stub = home / "files"
-    stub.write_text('#!/bin/sh\necho "$1" >> "$HOME/requests"\nexit 1\n')
+    stub.write_text(f"""#!{sys.executable}
+import os
+from pathlib import Path
+import signal
+import sys
+import time
+
+def stopped(signum, frame):
+    with (Path.home() / "requests").open("a") as log:
+        print("stopped", sys.argv[1], file=log)
+    sys.exit(0)
+
+signal.signal(signal.SIGTERM, stopped)
+with (Path.home() / "requests").open("a") as log:
+    print(sys.argv[1], file=log)
+parent = os.getppid()
+while os.getppid() == parent:
+    time.sleep(.05)
+""")
     stub.chmod(0o700)
     os.environ["SMARTCONNECT_FILES_BIN"] = str(stub)
     caps = fixture.status["capabilities"]
@@ -216,7 +234,22 @@ def storage_checks(home, binary, fixture):
         fixture.update(capabilities=caps)
         wait_for(lambda: "mount" in requests.read_text())
         assert requests.read_text().splitlines() == ["serve", "mount"]
-        print("Verified auto-start gating for both storage helpers")
+        # Revoke during startup. Turning access back on must honor auto-mount again.
+        denied = dict(status="unavailable", reason="disabled in settings")
+        caps.update(storageMount=denied, folderShare=denied)
+        fixture.update(capabilities=caps)
+        # Require termination before the 2.5 s mount timeout. The stub cannot
+        # perform a real FUSE mount, so waiting longer would mask a leak.
+        wait_for(lambda: "stopped mount" in requests.read_text(), limit=2)
+        wait_for(lambda: "stopped serve" in requests.read_text())
+        caps.update(storageMount=dict(status="available"))
+        fixture.update(capabilities=caps)
+        wait_for(lambda: requests.read_text().splitlines().count("mount") == 2)
+        caps.update(storageMount=denied)
+        fixture.update(capabilities=caps)
+        wait_for(lambda: requests.read_text().splitlines().count("stopped mount") == 2, limit=2)
+        assert requests.read_text().splitlines().count("serve") == 1
+        print("Verified permission checks, revocation and re-enabling auto-mount")
 
 
 def gui(home, binary, fixture, args):
