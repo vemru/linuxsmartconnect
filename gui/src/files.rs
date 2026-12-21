@@ -270,6 +270,15 @@ struct State {
     /// Storage mount feature capability.
     mount_cap: Option<crate::daemon::FeatureStatus>,
 }
+impl State {
+    fn can_mount(&self) -> bool {
+        self.connected
+            && self
+                .mount_cap
+                .as_ref()
+                .is_none_or(crate::daemon::FeatureStatus::is_available)
+    }
+}
 
 pub struct FilesPage {
     toasts: adw::ToastOverlay,
@@ -457,8 +466,8 @@ impl FilesPage {
         column.append(&share_widget);
 
         let clamp = adw::Clamp::builder()
-            .maximum_size(1400)
-            .tightening_threshold(1400)
+            .maximum_size(840)
+            .tightening_threshold(640)
             .child(&column)
             .build();
         let scroller = gtk::ScrolledWindow::builder()
@@ -555,37 +564,24 @@ impl FilesPage {
         });
     }
 
-    pub fn set_connected(self: &Rc<Self>, connected: bool) {
-        self.share.set_connected(connected);
-        let changed = {
+    /// Apply connection and permissions as one snapshot before considering auto-start.
+    pub fn update(self: &Rc<Self>, connected: bool, caps: Option<&crate::daemon::Capabilities>) {
+        self.share
+            .update(connected, caps.map(|c| c.folder_share.clone()));
+        let became_available = {
             let mut st = self.st.borrow_mut();
-            let was = std::mem::replace(&mut st.connected, connected);
+            let was = st.can_mount();
+            st.connected = connected;
+            st.mount_cap = caps.map(|c| c.storage_mount.clone());
             if !connected {
-                st.auto_suppressed = false; // a fresh connection may auto-mount again
+                st.auto_suppressed = false;
             }
-            was != connected
+            !was && st.can_mount()
         };
-        if changed {
-            self.refresh();
-            // Auto-mount on the connect transition, if asked and nothing is mounted yet.
-            let want_auto = {
-                let st = self.st.borrow();
-                connected && st.phase == Phase::Unmounted && !st.busy && !st.auto_suppressed
-            };
-            if want_auto && prefs::load().files.auto_mount {
-                self.start_mount();
-            }
-        }
-    }
-
-    pub fn set_capabilities(
-        self: &Rc<Self>,
-        mount_cap: Option<crate::daemon::FeatureStatus>,
-        share_cap: Option<crate::daemon::FeatureStatus>,
-    ) {
-        self.share.set_capability(share_cap);
-        self.st.borrow_mut().mount_cap = mount_cap;
         self.refresh();
+        if became_available {
+            self.maybe_auto_remount();
+        }
     }
 
     /// Sets the Storage widgets from the preferences.
@@ -670,7 +666,7 @@ impl FilesPage {
     fn start_mount(self: &Rc<Self>) {
         {
             let st = self.st.borrow();
-            if st.phase != Phase::Unmounted || st.busy {
+            if !st.can_mount() || st.phase != Phase::Unmounted || st.busy {
                 return;
             }
         }
@@ -840,7 +836,9 @@ impl FilesPage {
     /// clear the mount point, show it as not mounted, and remount if that's wanted.
     fn lost_mount(self: &Rc<Self>, message: &str) {
         let dir = self.st.borrow().dir.clone();
-        self.reap_child();
+        if let Some(child) = self.st.borrow_mut().child.take() {
+            gio::spawn_blocking(move || Self::reap_child(child));
+        }
         cleanup_mount(&dir);
         self.fail(message);
         self.maybe_auto_remount();
@@ -851,7 +849,7 @@ impl FilesPage {
     fn maybe_auto_remount(self: &Rc<Self>) {
         let want = {
             let st = self.st.borrow();
-            st.connected && st.phase == Phase::Unmounted && !st.busy && !st.auto_suppressed
+            st.can_mount() && st.phase == Phase::Unmounted && !st.busy && !st.auto_suppressed
         };
         if want && prefs::load().files.auto_mount {
             self.start_mount();
@@ -886,24 +884,28 @@ impl FilesPage {
     // ── Unmount ───────────────────────────────────────────────────────────────
 
     fn unmount(self: &Rc<Self>) {
-        let dir = {
+        let (dir, child) = {
             let mut st = self.st.borrow_mut();
             if st.phase != Phase::Mounted || st.busy {
                 return;
             }
             st.busy = true;
             st.auto_suppressed = true; // don't auto-remount right after a manual unmount
-            st.dir.clone()
+            (st.dir.clone(), st.child.take())
         };
         self.refresh();
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let d = dir.clone();
-            let result = gio::spawn_blocking(move || fusermount_unmount(&d))
-                .await
-                .unwrap_or_else(|_| Err("unmount thread failed".into()));
+            let result = gio::spawn_blocking(move || {
+                let result = fusermount_unmount(&dir);
+                if let Some(child) = child {
+                    Self::reap_child(child);
+                }
+                result
+            })
+            .await
+            .unwrap_or_else(|_| Err("unmount thread failed".into()));
             let Some(p) = weak.upgrade() else { return };
-            p.reap_child();
             {
                 let mut st = p.st.borrow_mut();
                 st.busy = false;
@@ -920,10 +922,7 @@ impl FilesPage {
     }
 
     /// Reaps the mount child: it exits once the mount is gone; SIGTERM then wait if it lingers.
-    fn reap_child(&self) {
-        let Some(mut child) = self.st.borrow_mut().child.take() else {
-            return;
-        };
+    fn reap_child(mut child: Child) {
         for _ in 0..25 {
             match child.try_wait() {
                 Ok(Some(_)) => return,
@@ -1036,19 +1035,8 @@ impl FilesPage {
             (st.child.take(), std::mem::take(&mut st.dir))
         };
         let _ = fusermount_unmount(&dir);
-        if let Some(mut child) = child {
-            for _ in 0..50 {
-                match child.try_wait() {
-                    Ok(Some(_)) => return,
-                    Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-                    Err(_) => break,
-                }
-            }
-            if let Ok(pid) = libc::pid_t::try_from(child.id()) {
-                // SAFETY: SIGTERM to our own, not-yet-reaped child.
-                unsafe { libc::kill(pid, libc::SIGTERM) };
-            }
-            let _ = child.wait();
+        if let Some(child) = child {
+            Self::reap_child(child);
         }
     }
 
@@ -1092,7 +1080,7 @@ impl FilesPage {
             Phase::Unmounted => {
                 "Mount the phone's storage to browse its files from this PC.".to_owned()
             }
-            Phase::Mounting => "Handshaking with the phone…".to_owned(),
+            Phase::Mounting => "Connecting to your phone…".to_owned(),
             Phase::Mounted => match st.health {
                 Health::Offline => format!(
                     "{} · the phone is offline; it reconnects when the phone is back",
@@ -1107,20 +1095,13 @@ impl FilesPage {
         self.mount.set_visible(!mounted);
         self.mount
             .set_label(if mounting { "Mounting…" } else { "Mount" });
-        let mount_cap_ok = match &st.mount_cap {
-            Some(crate::daemon::FeatureStatus::Unavailable { reason, fix_hint }) => {
-                self.mount
-                    .set_tooltip_text(Some(&format!("{reason}\nFix: {fix_hint}")));
-                false
-            }
-            _ => {
-                self.mount.set_tooltip_text(None);
-                true
-            }
-        };
-        // Mount only when the phone is connected, capability is available, and nothing is in flight.
+        let tooltip = st
+            .mount_cap
+            .as_ref()
+            .and_then(crate::daemon::FeatureStatus::unavailable_message);
+        self.mount.set_tooltip_text(tooltip.as_deref());
         self.mount
-            .set_sensitive(st.connected && *p == Phase::Unmounted && !st.busy && mount_cap_ok);
+            .set_sensitive(st.can_mount() && *p == Phase::Unmounted && !st.busy);
 
         self.open.set_visible(mounted);
         self.open.set_sensitive(!st.busy);

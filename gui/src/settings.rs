@@ -6,7 +6,7 @@
 //!
 //! Toggling a switch sends `feature.set` to the daemon and updates local capabilities.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -16,8 +16,10 @@ use crate::daemon::{self, DeviceFeatures};
 
 pub struct SettingsPage {
     toasts: adw::ToastOverlay,
-    current_device: Rc<RefCell<String>>,
-    updating_ui: Rc<RefCell<bool>>,
+    current_device: RefCell<String>,
+    updating_ui: Cell<bool>,
+    revision: Cell<u64>,
+    controls: gtk::Box,
     mirror_row: adw::SwitchRow,
     webcam_row: adw::SwitchRow,
     app_streaming_row: adw::SwitchRow,
@@ -46,13 +48,14 @@ impl SettingsPage {
             .build();
 
         let title = gtk::Label::builder()
-            .label("Feature Settings")
+            .label("Phone features")
             .xalign(0.0)
             .css_classes(["title-2"])
             .build();
 
         let subtitle = gtk::Label::builder()
-            .label("Enable or disable specific features for this phone. Sensitive features default to OFF.")
+            .label("Choose what this phone can share with your computer.")
+            .wrap(true)
             .xalign(0.0)
             .css_classes(["dim-label"])
             .build();
@@ -68,7 +71,7 @@ impl SettingsPage {
 
         let clipboard_row = adw::SwitchRow::builder()
             .title("Clipboard Synchronization")
-            .subtitle("Bi-directional clipboard sharing between PC and phone")
+            .subtitle("Copy on one device and paste on the other")
             .active(true)
             .build();
 
@@ -94,7 +97,7 @@ impl SettingsPage {
 
         let webcam_row = adw::SwitchRow::builder()
             .title("Phone Webcam")
-            .subtitle("Use phone camera as a Linux webcam via v4l2loopback")
+            .subtitle("Use the phone camera in video calls")
             .active(true)
             .build();
 
@@ -117,25 +120,25 @@ impl SettingsPage {
         root.append(&group_media);
 
         let group_sensitive = adw::PreferencesGroup::builder()
-            .title("Advanced &amp; File Access (Sensitive)")
-            .description("These features allow remote input injection or filesystem exposure.")
+            .title("Input and file access")
+            .description("Only enable these for a phone you trust.")
             .build();
 
         let cross_control_row = adw::SwitchRow::builder()
             .title("Cross Control")
-            .subtitle("Seamless mouse and keyboard gliding between PC and phone (Default: OFF)")
+            .subtitle("Move your pointer and keyboard between devices")
             .active(false)
             .build();
 
         let storage_mount_row = adw::SwitchRow::builder()
             .title("Phone Storage Mount")
-            .subtitle("Mount phone /sdcard locally via FUSE filesystem (Default: OFF)")
+            .subtitle("Browse the phone’s files on this computer")
             .active(false)
             .build();
 
         let folder_share_row = adw::SwitchRow::builder()
             .title("Folder Share")
-            .subtitle("Expose local PC folder (~/SmartConnect) to phone (Default: OFF)")
+            .subtitle("Let the phone access your selected folder")
             .active(false)
             .build();
 
@@ -144,16 +147,23 @@ impl SettingsPage {
         group_sensitive.add(&folder_share_row);
         root.append(&group_sensitive);
 
+        let clamp = adw::Clamp::builder()
+            .maximum_size(780)
+            .tightening_threshold(580)
+            .child(&root)
+            .build();
         let scroller = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vexpand(true)
-            .child(&root)
+            .child(&clamp)
             .build();
 
         let page = Rc::new(Self {
             toasts: toasts.clone(),
-            current_device: Rc::new(RefCell::new("default".to_string())),
-            updating_ui: Rc::new(RefCell::new(false)),
+            current_device: RefCell::new("default".to_string()),
+            updating_ui: Cell::new(false),
+            revision: Cell::new(0),
+            controls: root,
             mirror_row,
             webcam_row,
             app_streaming_row,
@@ -165,6 +175,7 @@ impl SettingsPage {
             notifications_row,
         });
 
+        page.controls.set_sensitive(false);
         // Wire switches to daemon::set_feature
         page.wire_switch(&page.mirror_row, "mirror");
         page.wire_switch(&page.webcam_row, "webcam");
@@ -179,71 +190,84 @@ impl SettingsPage {
         (page, scroller.upcast())
     }
 
-    fn wire_switch(&self, row: &adw::SwitchRow, feature: &'static str) {
-        let toasts = self.toasts.clone();
-        let current_dev = self.current_device.clone();
-        let updating_ui = self.updating_ui.clone();
-        row.connect_active_notify(glib::clone!(
-            #[strong]
-            toasts,
-            move |r| {
-                if *updating_ui.borrow() {
+    fn wire_switch(self: &Rc<Self>, row: &adw::SwitchRow, feature: &'static str) {
+        let weak = Rc::downgrade(self);
+        row.connect_active_notify(move |row| {
+            let Some(page) = weak.upgrade() else { return };
+            if page.updating_ui.get() {
+                return;
+            }
+            let active = row.is_active();
+            let device = page.current_device.borrow().clone();
+            let revision = page.begin_request();
+            let weak = weak.clone();
+            let row = row.clone();
+            glib::spawn_future_local(async move {
+                let result =
+                    gio::spawn_blocking(move || daemon::set_feature(&device, feature, active))
+                        .await
+                        .unwrap_or_else(|_| Err("Settings worker stopped".into()));
+                let Some(page) = weak.upgrade() else { return };
+                if page.revision.get() != revision {
                     return;
                 }
-                let active = r.is_active();
-                let dev = current_dev.borrow().clone();
-                let r_clone = r.clone();
-                let toasts = toasts.clone();
-                glib::spawn_future_local(async move {
-                    let res =
-                        gio::spawn_blocking(move || daemon::set_feature(&dev, feature, active))
-                            .await;
-                    match res {
-                        Ok(Ok(())) => {}
-                        Ok(Err(e)) => {
-                            toasts
-                                .add_toast(adw::Toast::new(&format!("Error saving feature: {e}")));
-                            r_clone.set_active(!active);
-                        }
-                        Err(_) => {
-                            toasts.add_toast(adw::Toast::new("Failed to contact daemon"));
-                            r_clone.set_active(!active);
-                        }
-                    }
-                });
-            }
-        ));
+                if let Err(error) = result {
+                    // A failed save must not send a second, opposite command.
+                    page.updating_ui.set(true);
+                    row.set_active(!active);
+                    page.updating_ui.set(false);
+                    page.toasts
+                        .add_toast(adw::Toast::new(&format!("Could not save setting: {error}")));
+                }
+                page.controls.set_sensitive(true);
+            });
+        });
     }
 
-    pub fn set_device(self: &Rc<Self>, device_id: Option<&str>) {
-        let dev = device_id.unwrap_or("default").to_string();
-        *self.current_device.borrow_mut() = dev;
-        self.load_features();
+    /// Invalidate replies for a previous phone, including after a rapid switch back.
+    fn begin_request(&self) -> u64 {
+        let next = self.revision.get().wrapping_add(1);
+        self.revision.set(next);
+        self.controls.set_sensitive(false);
+        next
+    }
+
+    pub fn set_device(&self, device_id: Option<&str>) -> bool {
+        let dev = device_id.unwrap_or("default");
+        if *self.current_device.borrow() == dev {
+            return false;
+        }
+        self.current_device.replace(dev.into());
+        self.begin_request();
+        true
     }
 
     pub fn load_features(self: &Rc<Self>) {
         let dev = self.current_device.borrow().clone();
-        let (tx, rx) = async_channel::bounded(1);
+        let revision = self.begin_request();
+        let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let res = gio::spawn_blocking(move || daemon::fetch_features(&dev)).await;
-            if let Ok(Ok(feats)) = res {
-                let _ = tx.send(feats).await;
+            let result = gio::spawn_blocking(move || daemon::fetch_features(&dev))
+                .await
+                .unwrap_or_else(|_| Err("Settings worker stopped".into()));
+            let Some(page) = weak.upgrade() else { return };
+            if page.revision.get() != revision {
+                return;
             }
-        });
-
-        let this = self.clone();
-        glib::spawn_future_local(async move {
-            if let Ok(feats) = rx.recv().await {
-                this.apply_features(&feats);
+            match result {
+                Ok(features) => {
+                    page.apply_features(&features);
+                    page.controls.set_sensitive(true);
+                }
+                Err(error) => page.toasts.add_toast(adw::Toast::new(&format!(
+                    "Could not load settings: {error}"
+                ))),
             }
         });
     }
 
-    pub fn apply_features(&self, feats: &DeviceFeatures) {
-        if *self.updating_ui.borrow() {
-            return;
-        }
-        *self.updating_ui.borrow_mut() = true;
+    fn apply_features(&self, feats: &DeviceFeatures) {
+        self.updating_ui.set(true);
         self.mirror_row.set_active(feats.mirror);
         self.webcam_row.set_active(feats.webcam);
         self.app_streaming_row.set_active(feats.app_streaming);
@@ -253,6 +277,6 @@ impl SettingsPage {
         self.folder_share_row.set_active(feats.folder_share);
         self.clipboard_row.set_active(feats.clipboard);
         self.notifications_row.set_active(feats.notifications);
-        *self.updating_ui.borrow_mut() = false;
+        self.updating_ui.set(false);
     }
 }

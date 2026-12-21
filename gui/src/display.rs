@@ -1784,8 +1784,12 @@ impl DisplayPage {
 
     /// Why the current settings cannot start right now, if they cannot.
     fn blocked(st: &State, opts: &Opts) -> Option<String> {
-        if let Some(crate::daemon::FeatureStatus::Unavailable { reason, fix_hint }) = &st.cap {
-            return Some(format!("{reason}\nFix: {fix_hint}"));
+        if let Some(reason) = st
+            .cap
+            .as_ref()
+            .and_then(crate::daemon::FeatureStatus::unavailable_message)
+        {
+            return Some(reason);
         }
         if !st.connected {
             return Some("Connect the phone first".into());

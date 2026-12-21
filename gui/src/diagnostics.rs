@@ -51,7 +51,8 @@ impl DiagnosticsPage {
             .build();
 
         let summary_label = gtk::Label::builder()
-            .label("Diagnose network, ports, firewall, and dependencies")
+            .label("Check the connection and system services")
+            .wrap(true)
             .xalign(0.0)
             .css_classes(["dim-label"])
             .build();
@@ -61,14 +62,15 @@ impl DiagnosticsPage {
         header.append(&title_box);
 
         let copy_btn = gtk::Button::builder()
-            .label("Copy Report")
+            .tooltip_text("Copy report")
+            .sensitive(false)
             .icon_name("edit-copy-symbolic")
             .valign(gtk::Align::Center)
             .build();
         header.append(&copy_btn);
 
         let refresh_btn = gtk::Button::builder()
-            .label("Run Checks")
+            .tooltip_text("Run checks")
             .icon_name("view-refresh-symbolic")
             .valign(gtk::Align::Center)
             .css_classes(["suggested-action"])
@@ -102,9 +104,16 @@ impl DiagnosticsPage {
         });
 
         page.connect_signals();
-        page.run_checks();
 
-        (page, root.upcast())
+        (
+            page,
+            adw::Clamp::builder()
+                .maximum_size(780)
+                .tightening_threshold(580)
+                .child(&root)
+                .build()
+                .upcast(),
+        )
     }
 
     fn connect_signals(self: &Rc<Self>) {
@@ -124,6 +133,9 @@ impl DiagnosticsPage {
     }
 
     pub fn run_checks(self: &Rc<Self>) {
+        if !self.refresh_btn.is_sensitive() {
+            return;
+        }
         self.refresh_btn.set_sensitive(false);
         self.summary_label.set_label("Running diagnostics…");
 
@@ -168,8 +180,7 @@ impl DiagnosticsPage {
             .count();
 
         if fails == 0 && warns == 0 {
-            self.summary_label
-                .set_label("All systems operational. Phone connection ready.");
+            self.summary_label.set_label("All checks passed");
         } else {
             self.summary_label.set_label(&format!(
                 "{fails} error{}, {warns} warning{} detected",
@@ -185,7 +196,7 @@ impl DiagnosticsPage {
                 .build();
 
             let (icon_name, css) = match check.status {
-                CheckStatus::Ok => ("emblem-ok-symbolic", "success"),
+                CheckStatus::Ok => ("object-select-symbolic", "success"),
                 CheckStatus::Warn => ("dialog-warning-symbolic", "warning"),
                 CheckStatus::Fail => ("dialog-error-symbolic", "error"),
             };
@@ -219,6 +230,7 @@ impl DiagnosticsPage {
             self.rows.borrow_mut().push(row);
         }
 
+        self.copy_btn.set_sensitive(true);
         *self.last_report.borrow_mut() = Some(report);
     }
 

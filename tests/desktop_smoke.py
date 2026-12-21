@@ -42,6 +42,7 @@ class Fixture(socketserver.ThreadingUnixStreamServer):
         self.counts = Counter()
         self.ready = threading.Event()
         self.stream = None
+        self.reject_save = False
         self.features = {key: True for key in ("mirror", "webcam", "phoneDisplay",
                         "crossControl", "appStreaming", "storageMount", "folderShare",
                         "clipboard", "notifications")}
@@ -87,8 +88,13 @@ class Handler(socketserver.StreamRequestHandler):
             elif cmd == "feature.get":
                 reply["features"] = server.features
             elif cmd == "feature.set":
-                server.features[request["feature"]] = request["enabled"]
+                if server.reject_save:
+                    reply = {"ok": False, "message": "Test write declined"}
+                else:
+                    server.features[request["feature"]] = request["enabled"]
             elif cmd.startswith("timeline"):
+                query = request.get("query", cmd.removeprefix("timeline search ")).lower()
+                kind_filter = request.get("kind")
                 reply["items"] = [
                     dict(id=i, ts=int(time.time())-i*300, device="demo", kind=kind,
                          title=title, detail=detail, direction="incoming")
@@ -96,8 +102,8 @@ class Handler(socketserver.StreamRequestHandler):
                         ("file", "Lake.jpg", "Photo received"),
                         ("file", "Agenda.pdf", "Document received"),
                         ("session", "Phone connected", "Alex’s phone")], 1)
-                    if cmd in ("timeline", "timeline "+kind) or
-                    cmd.removeprefix("timeline search ").lower() in title.lower()]
+                    if kind_filter in (None, "all", kind) and
+                    (cmd in ("timeline", "timeline "+kind) or query in title.lower())]
             elif cmd == "doctor":
                 reply["report"] = {"checks": [dict(id=str(i), status="ok", title=title,
                     detail=detail) for i, (title, detail) in enumerate([
@@ -179,6 +185,36 @@ def mirror(home, binary):
                               p95_ms=sorted(samples)[94], idle_switches_per_sec=rate)))
 
 
+def storage_checks(home, binary, fixture):
+    """A saved auto-start preference must respect the phone's current permissions."""
+    settings = home / ".config/smartconnect-linux/gui.json"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text(json.dumps({"files": {"autoMount": True, "share": True}}))
+    requests = home / "requests"
+    stub = home / "files"
+    stub.write_text('#!/bin/sh\necho "$1" >> "$HOME/requests"\nexit 1\n')
+    stub.chmod(0o700)
+    os.environ["SMARTCONNECT_FILES_BIN"] = str(stub)
+    caps = fixture.status["capabilities"]
+    for key in ("storageMount", "folderShare"):
+        caps[key] = dict(status="unavailable", reason="disabled in settings")
+    with launch(binary):
+        assert fixture.ready.wait(15)
+        for battery in range(80, 90):
+            fixture.update(battery=battery)
+        time.sleep(.65)
+        assert not requests.exists(), "Disabled storage helpers started"
+        caps["folderShare"] = dict(status="available")
+        fixture.update(capabilities=caps)
+        wait_for(lambda: requests.exists() and requests.read_text())
+        assert requests.read_text().splitlines() == ["serve"]
+        caps["storageMount"] = dict(status="available")
+        fixture.update(capabilities=caps)
+        wait_for(lambda: "mount" in requests.read_text())
+        assert requests.read_text().splitlines() == ["serve", "mount"]
+        print("Verified auto-start gating for both storage helpers")
+
+
 def gui(home, binary, fixture, args):
     for _ in range(args.runs):
         fixture.ready.clear()
@@ -210,6 +246,8 @@ def main():
     parser.add_argument("--apps", type=int, default=400)
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--legacy", action="store_true", help="Use pre-sidebar navigation")
+    parser.add_argument("--storage", action="store_true", help="Check auto-start permissions with stub helpers")
+    parser.add_argument("--dark", action="store_true", help="Use the dark color scheme")
     parser.add_argument("--tour", type=Path, help="Directory for recorded UI checks")
     args = parser.parse_args()
     binary = args.bin.resolve()
@@ -222,6 +260,8 @@ def main():
                        SMARTCONNECT_SMARTCONNECTD_BIN="/usr/bin/false",
                        SMARTCONNECT_DISPLAY_BIN="/usr/bin/false",
                        SC_REPLAY_DIR=tmp)
+            if args.dark:
+                env["ADW_DEBUG_COLOR_SCHEME"] = "prefer-dark"
             cmd = ["xvfb-run", "-a", "-s", "-screen 0 1120x840x24", "dbus-run-session",
                    "--", sys.executable, "-B", *sys.argv]
             try:
@@ -238,6 +278,8 @@ def main():
     with Fixture(home) as fixture:
         if args.mirror:
             mirror(home, binary / "smartconnect-mirror")
+        elif args.storage:
+            storage_checks(home, binary / "smartconnect-gui", fixture)
         else:
             gui(home, binary / "smartconnect-gui", fixture, args)
 

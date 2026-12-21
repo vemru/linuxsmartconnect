@@ -48,18 +48,16 @@ pub enum FeatureStatus {
     },
 }
 
-#[allow(dead_code)]
 impl FeatureStatus {
     pub fn is_available(&self) -> bool {
         matches!(self, Self::Available)
     }
 
-    pub fn tooltip(&self, default_tooltip: &str) -> String {
+    pub fn unavailable_message(&self) -> Option<String> {
         match self {
-            Self::Available => default_tooltip.to_string(),
-            Self::Unavailable { reason, fix_hint } => {
-                format!("{reason}\nFix: {fix_hint}")
-            }
+            Self::Available => None,
+            Self::Unavailable { reason, fix_hint } if fix_hint.is_empty() => Some(reason.clone()),
+            Self::Unavailable { reason, fix_hint } => Some(format!("{reason}\n{fix_hint}")),
         }
     }
 }
@@ -554,6 +552,8 @@ mod tests {
         }))
         .unwrap();
         assert!(status.connected);
-        assert!(!status.capabilities.unwrap().webcam.is_available());
+        let cap = status.capabilities.unwrap().webcam;
+        assert!(!cap.is_available());
+        assert_eq!(cap.unavailable_message().as_deref(), Some("disabled"));
     }
 }

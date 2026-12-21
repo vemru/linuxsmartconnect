@@ -57,8 +57,7 @@ enum Milestone {
 }
 
 /// The latest milestone in the share log (later lines win).
-fn milestone(log: &str) -> Milestone {
-    let mut m = Milestone::Starting;
+fn next_milestone(mut m: Milestone, log: &str) -> Milestone {
     for line in log.lines() {
         if line.contains("phone connected for file sharing") {
             m = Milestone::PhoneConnected;
@@ -107,6 +106,8 @@ fn spawn_serve(dir: &std::path::Path, hidden: bool, read_only: bool) -> Result<C
 struct State {
     connected: bool,
     child: Option<Child>,
+    stopping: bool,
+    log: ShareLog,
     /// When the log first showed `Offered` in this run (drives the firewall hint).
     offered_at: Option<Instant>,
     /// Why the last run ended, shown until the next start.
@@ -115,6 +116,51 @@ struct State {
     restart_pending: bool,
     /// Availability of folder share.
     cap: Option<crate::daemon::FeatureStatus>,
+}
+
+impl State {
+    fn available(&self) -> bool {
+        self.connected
+            && self
+                .cap
+                .as_ref()
+                .is_none_or(crate::daemon::FeatureStatus::is_available)
+    }
+}
+
+/// Read only appended log bytes. Keep an incomplete final line for the next tick.
+#[derive(Default)]
+struct ShareLog {
+    offset: u64,
+    latest: Option<Milestone>,
+}
+
+impl ShareLog {
+    fn read(&mut self, path: &std::path::Path) -> Milestone {
+        use std::io::{Read, Seek, SeekFrom};
+        if let Ok(mut file) = File::open(path) {
+            if file.metadata().is_ok_and(|m| m.len() < self.offset) {
+                *self = Self::default();
+            }
+            let mut buf = Vec::new();
+            if file.seek(SeekFrom::Start(self.offset)).is_ok()
+                && file.take(65536).read_to_end(&mut buf).is_ok()
+            {
+                let n = buf
+                    .iter()
+                    .rposition(|b| *b == b'\n')
+                    .map_or(if buf.len() == 65536 { buf.len() } else { 0 }, |i| i + 1);
+                if n > 0 {
+                    self.offset += n as u64;
+                    self.latest = Some(next_milestone(
+                        self.latest.unwrap_or(Milestone::Starting),
+                        &String::from_utf8_lossy(&buf[..n]),
+                    ));
+                }
+            }
+        }
+        self.latest.unwrap_or(Milestone::Starting)
+    }
 }
 
 pub struct ShareSection {
@@ -167,7 +213,7 @@ impl ShareSection {
             .build();
         let group = adw::PreferencesGroup::builder()
             .title("Share with the phone")
-            .description("The phone sees the folder in its Files app and in Smart Connect's Files tab. It can open and copy files, but not change them.")
+            .description("Choose which files this phone can open, copy or delete.")
             .build();
         group.add(&switch);
         group.add(&folder);
@@ -185,6 +231,8 @@ impl ShareSection {
             st: RefCell::new(State {
                 connected: false,
                 child: None,
+                stopping: false,
+                log: ShareLog::default(),
                 offered_at: None,
                 error: None,
                 restart_pending: false,
@@ -242,17 +290,23 @@ impl ShareSection {
         self.folder.set_subtitle(&folder_text(&p));
     }
 
-    pub fn set_connected(self: &Rc<Self>, connected: bool) {
-        let changed =
-            std::mem::replace(&mut self.st.borrow_mut().connected, connected) != connected;
-        if changed && connected {
+    pub fn update(self: &Rc<Self>, connected: bool, cap: Option<crate::daemon::FeatureStatus>) {
+        let (start, stop) = {
+            let mut st = self.st.borrow_mut();
+            let was = st.available();
+            st.connected = connected;
+            st.cap = cap;
+            (
+                !was && st.available(),
+                connected && !st.available() && st.child.is_some(),
+            )
+        };
+        if stop {
+            self.stop_async();
+        }
+        if start {
             self.start_if_wanted();
         }
-        self.refresh();
-    }
-
-    pub fn set_capability(self: &Rc<Self>, cap: Option<crate::daemon::FeatureStatus>) {
-        self.st.borrow_mut().cap = cap;
         self.refresh();
     }
 
@@ -271,7 +325,7 @@ impl ShareSection {
             self.st.borrow_mut().error = None;
             self.start_if_wanted();
         } else {
-            self.stop();
+            self.stop_async();
         }
         self.refresh();
     }
@@ -310,8 +364,7 @@ impl ShareSection {
 
     fn restart_if_running(self: &Rc<Self>) {
         if self.st.borrow().child.is_some() {
-            self.stop();
-            self.start_if_wanted();
+            self.stop_async();
         }
     }
 
@@ -319,11 +372,14 @@ impl ShareSection {
     fn start_if_wanted(self: &Rc<Self>) {
         {
             let st = self.st.borrow();
-            if !st.connected || st.child.is_some() || !prefs::load().files.share {
+            if !self.switch.is_active() || !st.available() || st.stopping || st.child.is_some() {
                 return;
             }
         }
         let p = prefs::load().files;
+        if !p.share {
+            return;
+        }
         let dir = p.share_path();
         if let Err(e) = std::fs::create_dir_all(&dir) {
             self.st.borrow_mut().error = Some(format!("Could not create {}: {e}", dir.display()));
@@ -334,6 +390,7 @@ impl ShareSection {
             Ok(child) => {
                 let mut st = self.st.borrow_mut();
                 st.child = Some(child);
+                st.log = ShareLog::default();
                 st.offered_at = None;
                 st.error = None;
             }
@@ -401,49 +458,63 @@ impl ShareSection {
         }
     }
 
-    /// Stops the share (SIGTERM, then reap). Blocking for at most ~1 s.
-    fn stop(&self) {
-        let child = self.st.borrow_mut().child.take();
-        if let Some(mut child) = child {
-            if let Ok(pid) = libc::pid_t::try_from(child.id()) {
-                // SAFETY: SIGTERM to our own, not-yet-reaped child.
-                unsafe { libc::kill(pid, libc::SIGTERM) };
+    // Never run two services against the same folder. Re-check current preferences
+    // and permissions after the previous process exits, including during rapid toggles.
+    fn stop_async(self: &Rc<Self>) {
+        let Some(child) = self.st.borrow_mut().child.take() else {
+            return;
+        };
+        self.st.borrow_mut().stopping = true;
+        let weak = Rc::downgrade(self);
+        let worker = gio::spawn_blocking(move || Self::stop(child));
+        glib::spawn_future_local(async move {
+            let _ = worker.await;
+            if let Some(page) = weak.upgrade() {
+                page.st.borrow_mut().stopping = false;
+                page.start_if_wanted();
+                page.refresh();
             }
-            for _ in 0..50 {
-                match child.try_wait() {
-                    Ok(Some(_)) => return,
-                    Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-                    Err(_) => break,
-                }
-            }
-            let _ = child.kill();
-            let _ = child.wait();
+        });
+    }
+
+    fn stop(mut child: Child) {
+        if let Ok(pid) = libc::pid_t::try_from(child.id()) {
+            // SAFETY: SIGTERM to our own, not-yet-reaped child.
+            unsafe { libc::kill(pid, libc::SIGTERM) };
         }
+        for _ in 0..50 {
+            match child.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                Err(_) => break,
+            }
+        }
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     /// Quit: stop sharing. Closing the window to the tray keeps it running.
     pub fn shutdown(&self) {
-        self.stop();
+        if let Some(child) = self.st.borrow_mut().child.take() {
+            Self::stop(child);
+        }
     }
 
     fn refresh(&self) {
-        let p = prefs::load().files;
-        let (cap_ok, tooltip) = match &self.st.borrow().cap {
-            Some(crate::daemon::FeatureStatus::Unavailable { reason, fix_hint }) => {
-                (false, Some(format!("{reason}\nFix: {fix_hint}")))
-            }
-            _ => (true, None),
-        };
-        self.switch.set_sensitive(cap_ok);
+        let tooltip = self
+            .st
+            .borrow()
+            .cap
+            .as_ref()
+            .and_then(crate::daemon::FeatureStatus::unavailable_message);
+        let cap_ok = tooltip.is_none();
+        self.switch.set_sensitive(cap_ok || self.switch.is_active());
         self.switch.set_tooltip_text(tooltip.as_deref());
         let text = {
             let mut st = self.st.borrow_mut();
             if st.child.is_some() {
-                let log = std::fs::read_to_string(log_path()).unwrap_or_default();
-                match milestone(&log) {
-                    Milestone::PhoneConnected => {
-                        "The phone has the folder: Smart Connect's Files tab, or the phone's Files app.".to_owned()
-                    }
+                match st.log.read(&log_path()) {
+                    Milestone::PhoneConnected => "Available in the phone’s Files app".to_owned(),
                     Milestone::Offered => {
                         let since = *st.offered_at.get_or_insert_with(Instant::now);
                         if since.elapsed() >= CONNECT_HINT_AFTER {
@@ -458,10 +529,14 @@ impl ShareSection {
                 }
             } else if let Some(e) = &st.error {
                 format!("Stopped: {e}")
-            } else if !p.share {
+            } else if st.stopping {
+                "Stopping…".to_owned()
+            } else if !self.switch.is_active() {
                 "Off".to_owned()
             } else if !st.connected {
                 "Starts when the phone connects".to_owned()
+            } else if !cap_ok {
+                "Unavailable · Check phone settings".to_owned()
             } else {
                 "Starting…".to_owned()
             }
@@ -543,6 +618,28 @@ fn folder_text(p: &prefs::FilesPrefs) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn milestone(log: &str) -> Milestone {
+        next_milestone(Milestone::Starting, log)
+    }
+
+    #[test]
+    fn share_log_waits_for_complete_lines_and_handles_truncation() {
+        use std::io::Write;
+        let path =
+            std::env::temp_dir().join(format!("smartconnect-share-log-{}", std::process::id()));
+        let mut file = File::create_new(&path).unwrap();
+        let mut log = ShareLog::default();
+        file.write_all(b"replied type:1\nphone connected for file")
+            .unwrap();
+        assert_eq!(log.read(&path), Milestone::Offered);
+        assert_eq!(log.read(&path), Milestone::Offered);
+        file.write_all(b" sharing\n").unwrap();
+        assert_eq!(log.read(&path), Milestone::PhoneConnected);
+        file.set_len(0).unwrap();
+        assert_eq!(log.read(&path), Milestone::Starting);
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn milestones_follow_the_log() {

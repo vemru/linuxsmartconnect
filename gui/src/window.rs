@@ -1576,8 +1576,7 @@ impl Ui {
         self.display.set_capability(None);
         self.cross.set_connected(false);
         self.cross.set_capabilities(None, None);
-        self.files.set_connected(false);
-        self.files.set_capabilities(None, None);
+        self.files.update(false, None);
         {
             let mut st = self.state.borrow_mut();
             st.status = None;
@@ -1631,8 +1630,10 @@ impl Ui {
                 }
             }
             st.starting = false; // the socket answered
-            if let Some(dev) = status.device_id.as_deref() {
-                self.settings.set_device(Some(dev));
+            if self.settings.set_device(status.device_id.as_deref())
+                && self.views.visible_child_name().as_deref() == Some("settings")
+            {
+                self.settings.load_features();
             }
             st.status = Some(status);
         }
@@ -1657,11 +1658,7 @@ impl Ui {
             caps.as_ref().map(|c| c.cross_control.clone()),
             caps.as_ref().map(|c| c.phone_display.clone()),
         );
-        self.files.set_connected(connected);
-        self.files.set_capabilities(
-            caps.as_ref().map(|c| c.storage_mount.clone()),
-            caps.as_ref().map(|c| c.folder_share.clone()),
-        );
+        self.files.update(connected, caps.as_ref());
         self.refresh_phone();
         self.refresh_notifications();
         self.refresh_pair();

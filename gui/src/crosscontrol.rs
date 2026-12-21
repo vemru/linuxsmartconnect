@@ -883,21 +883,14 @@ impl CrossControlPage {
             let on = running == Some(*mode);
             button.set_active(on);
             check.set_visible(on);
-            let (cap_ok, tooltip) = match mode {
-                Mode::Shared => match &*self.cross_cap.borrow() {
-                    Some(crate::daemon::FeatureStatus::Unavailable { reason, fix_hint }) => {
-                        (false, Some(format!("{reason}\nFix: {fix_hint}")))
-                    }
-                    _ => (true, None),
-                },
-                Mode::Duplicate | Mode::Extend => match &*self.display_cap.borrow() {
-                    Some(crate::daemon::FeatureStatus::Unavailable { reason, fix_hint }) => {
-                        (false, Some(format!("{reason}\nFix: {fix_hint}")))
-                    }
-                    _ => (true, None),
-                },
+            let cap = match mode {
+                Mode::Shared => self.cross_cap.borrow(),
+                Mode::Duplicate | Mode::Extend => self.display_cap.borrow(),
             };
-            button.set_sensitive((self.connected.get() && cap_ok) || on);
+            let tooltip = cap
+                .as_ref()
+                .and_then(crate::daemon::FeatureStatus::unavailable_message);
+            button.set_sensitive((self.connected.get() && tooltip.is_none()) || on);
             button.set_tooltip_text(tooltip.as_deref());
         }
         self.syncing.set(false);
