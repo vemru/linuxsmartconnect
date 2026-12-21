@@ -1,7 +1,7 @@
 //! Timeline Page (`smartconnect-gui`).
 //! Displays searchable history of transfers, clips, notifications, and sessions.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -16,45 +16,44 @@ pub struct TimelinePage {
     refresh_btn: gtk::Button,
     clear_btn: gtk::Button,
     list_box: gtk::ListBox,
+    placeholder: gtk::Label,
     status_label: gtk::Label,
     current_kind: RefCell<Option<String>>,
     current_search: RefCell<String>,
+    request_generation: Cell<u64>,
 }
 
 impl TimelinePage {
     pub fn build(toasts: &adw::ToastOverlay) -> (Rc<Self>, gtk::Widget) {
         let root = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .spacing(12)
-            .margin_top(16)
-            .margin_bottom(16)
-            .margin_start(16)
-            .margin_end(16)
+            .spacing(16)
+            .margin_top(24)
+            .margin_bottom(24)
+            .margin_start(20)
+            .margin_end(20)
             .build();
 
         let header = gtk::Box::builder()
             .orientation(gtk::Orientation::Horizontal)
-            .spacing(8)
+            .spacing(12)
             .build();
-
         let title_box = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .spacing(2)
+            .spacing(4)
             .hexpand(true)
             .build();
-
         let title = gtk::Label::builder()
-            .label("Timeline")
+            .label("Recent activity")
             .xalign(0.0)
             .css_classes(["title-2"])
             .build();
-
         let status_label = gtk::Label::builder()
-            .label("Searchable transfer and event history")
+            .label("Search and filter your recent activity")
             .xalign(0.0)
+            .wrap(true)
             .css_classes(["dim-label"])
             .build();
-
         title_box.append(&title);
         title_box.append(&status_label);
         header.append(&title_box);
@@ -64,56 +63,58 @@ impl TimelinePage {
             .tooltip_text("Clear Timeline History")
             .build();
         clear_btn.add_css_class("flat");
-
         let refresh_btn = gtk::Button::builder()
             .icon_name("view-refresh-symbolic")
-            .tooltip_text("Refresh")
+            .tooltip_text("Refresh Timeline")
             .build();
         refresh_btn.add_css_class("flat");
-
         header.append(&clear_btn);
         header.append(&refresh_btn);
         root.append(&header);
 
-        // Filter / Search bar
-        let search_box = gtk::Box::builder()
+        let filters = gtk::Box::builder()
             .orientation(gtk::Orientation::Horizontal)
             .spacing(8)
             .build();
-
         let search_entry = gtk::SearchEntry::builder()
-            .placeholder_text("Search files, links, notifications…")
+            .placeholder_text("Search activity")
             .hexpand(true)
             .build();
-
-        let kinds = ["All", "Files", "Clipboard", "Notifications", "Sessions"];
+        let kinds = [
+            "All activity",
+            "Files",
+            "Clipboard",
+            "Notifications",
+            "Sessions",
+        ];
         let kind_dropdown = gtk::DropDown::from_strings(&kinds);
+        kind_dropdown.set_halign(gtk::Align::End);
+        kind_dropdown.set_tooltip_text(Some("Filter activity type"));
+        filters.append(&search_entry);
+        filters.append(&kind_dropdown);
+        root.append(&filters);
 
-        search_box.append(&search_entry);
-        search_box.append(&kind_dropdown);
-        root.append(&search_box);
-
-        // List box for items in a scrolled window
         let list_box = gtk::ListBox::builder()
             .selection_mode(gtk::SelectionMode::None)
+            .valign(gtk::Align::Start)
             .css_classes(["boxed-list"])
             .build();
-
         let placeholder = gtk::Label::builder()
-            .label("No timeline events found")
-            .margin_top(32)
-            .margin_bottom(32)
+            .label("Open the Timeline tab to load activity")
+            .wrap(true)
+            .margin_top(36)
+            .margin_bottom(36)
+            .margin_start(16)
+            .margin_end(16)
             .css_classes(["dim-label"])
             .build();
         list_box.set_placeholder(Some(&placeholder));
-
         let scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vscrollbar_policy(gtk::PolicyType::Automatic)
             .vexpand(true)
             .child(&list_box)
             .build();
-
         root.append(&scrolled);
 
         let page = Rc::new(Self {
@@ -123,118 +124,175 @@ impl TimelinePage {
             refresh_btn,
             clear_btn,
             list_box,
+            placeholder,
             status_label,
             current_kind: RefCell::new(None),
             current_search: RefCell::new(String::new()),
+            request_generation: Cell::new(0),
         });
-
         page.connect_signals();
-        page.reload();
 
-        (page, root.upcast())
+        let clamp = adw::Clamp::builder()
+            .maximum_size(1040)
+            .tightening_threshold(720)
+            .child(&root)
+            .build();
+        (page, clamp.upcast())
     }
 
     fn connect_signals(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         self.refresh_btn.connect_clicked(move |_| {
-            if let Some(p) = weak.upgrade() {
-                p.reload();
+            if let Some(page) = weak.upgrade() {
+                page.reload();
             }
         });
 
         let weak = Rc::downgrade(self);
         self.clear_btn.connect_clicked(move |_| {
-            if let Some(p) = weak.upgrade() {
-                p.clear_history();
+            if let Some(page) = weak.upgrade() {
+                page.confirm_clear();
             }
         });
 
         let weak = Rc::downgrade(self);
         self.search_entry.connect_search_changed(move |entry| {
-            if let Some(p) = weak.upgrade() {
-                *p.current_search.borrow_mut() = entry.text().to_string();
-                p.reload();
+            if let Some(page) = weak.upgrade() {
+                *page.current_search.borrow_mut() = entry.text().to_string();
+                page.reload();
             }
         });
 
         let weak = Rc::downgrade(self);
-        self.kind_dropdown.connect_selected_notify(move |dd| {
-            if let Some(p) = weak.upgrade() {
-                let selected = dd.selected();
-                let kind_str = match selected {
-                    1 => Some("file".to_string()),
-                    2 => Some("clipboard".to_string()),
-                    3 => Some("notification".to_string()),
-                    4 => Some("session".to_string()),
-                    _ => None,
-                };
-                *p.current_kind.borrow_mut() = kind_str;
-                p.reload();
+        self.kind_dropdown.connect_selected_notify(move |dropdown| {
+            if let Some(page) = weak.upgrade() {
+                *page.current_kind.borrow_mut() = kind_for_selection(dropdown.selected());
+                page.reload();
             }
         });
     }
 
+    /// The parent calls this when the Timeline tab is first opened and on later visits.
     pub fn reload(self: &Rc<Self>) {
+        if !self.clear_btn.is_sensitive() {
+            return;
+        }
+        let generation = self.request_generation.get().wrapping_add(1);
+        self.request_generation.set(generation);
+        self.refresh_btn.set_sensitive(false);
+        self.placeholder.set_label("Loading timeline…");
+        self.clear_rows();
+        self.status_label.set_label("Loading timeline…");
+
         let kind = self.current_kind.borrow().clone();
         let search = self.current_search.borrow().clone();
-
-        self.refresh_btn.set_sensitive(false);
         let weak = Rc::downgrade(self);
-
         glib::spawn_future_local(async move {
-            let res =
-                gio::spawn_blocking(move || daemon::fetch_timeline(kind.as_deref(), Some(&search)))
-                    .await;
+            let result = gio::spawn_blocking(move || {
+                daemon::fetch_timeline(kind.as_deref(), Some(&search)).map(|mut items| {
+                    // Older daemons ignore the kind field on searches.
+                    items.retain(|item| matches_kind(kind.as_deref(), &item.kind));
+                    items
+                })
+            })
+            .await;
 
-            if let Some(p) = weak.upgrade() {
-                p.refresh_btn.set_sensitive(true);
-                match res {
-                    Ok(Ok(items)) => p.render_items(items),
-                    Ok(Err(e)) => {
-                        p.status_label
-                            .set_label(&format!("Could not load timeline: {e}"));
-                    }
-                    Err(_) => {
-                        p.status_label.set_label("Timeline worker thread failed");
-                    }
+            if let Some(page) = weak.upgrade() {
+                if page.request_generation.get() != generation {
+                    return;
+                }
+                page.refresh_btn.set_sensitive(true);
+                match result {
+                    Ok(Ok(items)) => page.render_items(items),
+                    Ok(Err(error)) => page.show_error(&format!("Could not load timeline: {error}")),
+                    Err(_) => page.show_error("The timeline worker could not start."),
                 }
             }
         });
     }
 
-    fn clear_history(self: &Rc<Self>) {
+    fn confirm_clear(self: &Rc<Self>) {
+        self.clear_btn.set_sensitive(false);
+        let dialog = adw::AlertDialog::new(
+            Some("Clear timeline history?"),
+            Some("This permanently removes the activity history stored on this computer."),
+        );
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("clear", "Clear History");
+        dialog.set_response_appearance("clear", adw::ResponseAppearance::Destructive);
+        dialog.set_default_response(Some("cancel"));
+        dialog.set_close_response("cancel");
+
+        let weak = Rc::downgrade(self);
+        let parent = self.list_box.clone();
+        glib::spawn_future_local(async move {
+            let response = dialog.choose_future(Some(&parent)).await;
+            if let Some(page) = weak.upgrade() {
+                if response.as_str() == "clear" {
+                    page.clear_history_confirmed();
+                } else {
+                    page.clear_btn.set_sensitive(true);
+                }
+            }
+        });
+    }
+
+    fn clear_history_confirmed(self: &Rc<Self>) {
+        let generation = self.request_generation.get().wrapping_add(1);
+        self.request_generation.set(generation);
+        self.clear_btn.set_sensitive(false);
+        self.refresh_btn.set_sensitive(false);
+        self.placeholder.set_label("Clearing timeline history…");
+        self.clear_rows();
+        self.status_label.set_label("Clearing timeline history…");
+
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let res = gio::spawn_blocking(daemon::clear_timeline).await;
-            if let Some(p) = weak.upgrade() {
-                match res {
+            let result = gio::spawn_blocking(daemon::clear_timeline).await;
+            if let Some(page) = weak.upgrade() {
+                page.clear_btn.set_sensitive(true);
+                match result {
                     Ok(Ok(())) => {
-                        p.toast("Timeline history cleared");
-                        p.reload();
+                        page.toast("Timeline history cleared");
+                        page.reload();
                     }
-                    Ok(Err(e)) => p.toast(&format!("Failed to clear: {e}")),
-                    Err(_) => p.toast("Worker thread error"),
+                    Ok(Err(error)) => {
+                        page.toast(&format!("Could not clear timeline: {error}"));
+                        if page.request_generation.get() == generation {
+                            page.refresh_btn.set_sensitive(true);
+                            page.show_error("Timeline history could not be cleared.");
+                        }
+                    }
+                    Err(_) => {
+                        page.toast("The timeline clear operation could not start");
+                        if page.request_generation.get() == generation {
+                            page.refresh_btn.set_sensitive(true);
+                            page.show_error("Timeline history could not be cleared.");
+                        }
+                    }
                 }
             }
         });
     }
 
     fn render_items(&self, items: Vec<TimelineItem>) {
-        // Clear old rows
-        while let Some(child) = self.list_box.first_child() {
-            self.list_box.remove(&child);
-        }
-
+        self.clear_rows();
         let count = items.len();
         self.status_label.set_label(&format!(
             "{count} event{}",
             if count == 1 { "" } else { "s" }
         ));
+        self.placeholder.set_label(if count == 0 {
+            "No timeline events match these filters."
+        } else {
+            "No timeline events found"
+        });
 
         for item in items {
             let row = adw::ActionRow::builder()
                 .title(crate::markup::escape(&item.title))
                 .subtitle(crate::markup::escape(&item.detail))
+                .activatable(false)
                 .build();
 
             let icon_name = match item.kind.as_str() {
@@ -250,52 +308,76 @@ impl TimelinePage {
                 "session" => "phone-symbolic",
                 _ => "dialog-information-symbolic",
             };
+            row.add_prefix(&gtk::Image::from_icon_name(icon_name));
 
-            let icon = gtk::Image::from_icon_name(icon_name);
-            row.add_prefix(&icon);
-
-            let time_str = format_ts(item.ts);
             let time_badge = gtk::Label::builder()
-                .label(&time_str)
+                .label(format_ts(item.ts))
                 .css_classes(["dim-label"])
                 .build();
+            time_badge.set_tooltip_text(Some(&format_absolute_ts(item.ts)));
             row.add_suffix(&time_badge);
 
             if let Some(path_str) = item.path {
                 let open_btn = gtk::Button::builder()
                     .icon_name("document-open-symbolic")
                     .valign(gtk::Align::Center)
-                    .tooltip_text("Open File / Folder")
+                    .tooltip_text("Open this file or folder")
                     .build();
                 open_btn.add_css_class("flat");
-
-                let p = path_str.clone();
                 open_btn.connect_clicked(move |_| {
-                    let file = gio::File::for_path(&p);
-                    let _ = gio::AppInfo::launch_default_for_uri(
-                        &file.uri(),
-                        None::<&gio::AppLaunchContext>,
-                    );
+                    let path = path_str.clone();
+                    glib::spawn_future_local(async move {
+                        let _ = gio::spawn_blocking(move || {
+                            let file = gio::File::for_path(path);
+                            gio::AppInfo::launch_default_for_uri(
+                                &file.uri(),
+                                None::<&gio::AppLaunchContext>,
+                            )
+                        })
+                        .await;
+                    });
                 });
                 row.add_suffix(&open_btn);
             }
-
             self.list_box.append(&row);
         }
     }
 
-    fn toast(&self, msg: &str) {
-        self.toasts.add_toast(adw::Toast::new(msg));
+    fn clear_rows(&self) {
+        self.list_box.remove_all();
     }
+
+    fn show_error(&self, message: &str) {
+        self.clear_rows();
+        self.placeholder.set_label(message);
+        self.status_label.set_label("Timeline could not be loaded");
+    }
+
+    fn toast(&self, message: &str) {
+        self.toasts.add_toast(adw::Toast::new(message));
+    }
+}
+
+fn kind_for_selection(selection: u32) -> Option<String> {
+    match selection {
+        1 => Some("file".to_string()),
+        2 => Some("clipboard".to_string()),
+        3 => Some("notification".to_string()),
+        4 => Some("session".to_string()),
+        _ => None,
+    }
+}
+
+fn matches_kind(filter: Option<&str>, item_kind: &str) -> bool {
+    filter.is_none_or(|filter| filter == item_kind)
 }
 
 fn format_ts(ts: i64) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
+        .map(|duration| duration.as_secs() as i64)
         .unwrap_or(0);
     let diff = now.saturating_sub(ts);
-
     if diff < 60 {
         "Just now".to_string()
     } else if diff < 3600 {
@@ -304,5 +386,39 @@ fn format_ts(ts: i64) -> String {
         format!("{}h ago", diff / 3600)
     } else {
         format!("{}d ago", diff / 86400)
+    }
+}
+
+fn format_absolute_ts(ts: i64) -> String {
+    glib::DateTime::from_unix_utc(ts)
+        .and_then(|date_time| date_time.format("%Y-%m-%d %H:%M UTC"))
+        .map(|formatted| formatted.to_string())
+        .unwrap_or_else(|_| "Unknown time".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropdown_selection_maps_to_backend_kinds() {
+        assert_eq!(kind_for_selection(0), None);
+        assert_eq!(kind_for_selection(1).as_deref(), Some("file"));
+        assert_eq!(kind_for_selection(2).as_deref(), Some("clipboard"));
+        assert_eq!(kind_for_selection(3).as_deref(), Some("notification"));
+        assert_eq!(kind_for_selection(4).as_deref(), Some("session"));
+        assert_eq!(kind_for_selection(5), None);
+    }
+
+    #[test]
+    fn active_kind_filter_is_applied_to_search_results() {
+        assert!(matches_kind(None, "file"));
+        assert!(matches_kind(Some("file"), "file"));
+        assert!(!matches_kind(Some("file"), "clipboard"));
+    }
+
+    #[test]
+    fn relative_time_is_safe_for_future_timestamps() {
+        assert_eq!(format_ts(i64::MAX), "Just now");
     }
 }

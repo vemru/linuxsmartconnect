@@ -267,6 +267,7 @@ pub struct AppsPage {
     recent_flow: gtk::FlowBox,
     /// "All apps" icon grid.
     flow: gtk::FlowBox,
+    no_matches: gtk::Label,
     state: RefCell<AppsState>,
     polling: Cell<bool>,
     on_sessions: RefCell<Option<Box<dyn Fn()>>>,
@@ -294,7 +295,9 @@ struct AppsState {
     recent: Vec<String>,
     sessions: Vec<Session>,
     session_rows: Vec<adw::ActionRow>,
+    shown: bool,
     fetched: bool,
+    rendering: bool,
     fetching: bool,
     connected: bool,
 }
@@ -306,7 +309,7 @@ impl AppsPage {
             .placeholder_text("Search apps")
             .build();
         let refresh = gtk::Button::builder()
-            .label("Refresh")
+            .icon_name("view-refresh-symbolic")
             .tooltip_text("Reload the app list from the phone")
             .valign(gtk::Align::Center)
             .build();
@@ -373,22 +376,30 @@ impl AppsPage {
                 .build(),
         );
         all_group.append(&flow);
+        let no_matches = gtk::Label::builder()
+            .label("No matching apps. Try a different name or package.")
+            .css_classes(["dim-label"])
+            .wrap(true)
+            .margin_top(24)
+            .visible(false)
+            .build();
+        all_group.append(&no_matches);
 
         let column = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(18)
             .margin_top(24)
             .margin_bottom(24)
-            .margin_start(12)
-            .margin_end(12)
+            .margin_start(20)
+            .margin_end(20)
             .build();
         column.append(&bar_clamp);
         column.append(&running);
         column.append(&recent_group);
         column.append(&all_group);
         let clamp = adw::Clamp::builder()
-            .maximum_size(1700)
-            .tightening_threshold(1700)
+            .maximum_size(1120)
+            .tightening_threshold(780)
             .child(&column)
             .build();
         let scroller = gtk::ScrolledWindow::builder()
@@ -430,6 +441,7 @@ impl AppsPage {
             recent_group,
             recent_flow,
             flow,
+            no_matches,
             state: RefCell::new(AppsState {
                 recent: prefs::load().apps.recent,
                 ..AppsState::default()
@@ -464,7 +476,21 @@ impl AppsPage {
             });
         }
 
-        page.set_apps(cached_apps());
+        // Names and package details also serve notifications. Keep the metadata, but
+        // defer icon resolution and widget allocation until the grid is actually used.
+        let weak = Rc::downgrade(&page);
+        glib::spawn_future_local(async move {
+            let cached = gio::spawn_blocking(cached_apps).await.unwrap_or_default();
+            if let Some(page) = weak.upgrade() {
+                if !cached.is_empty()
+                    && page.state.borrow().apps.is_empty()
+                    && !page.state.borrow().fetched
+                {
+                    page.set_apps(cached);
+                }
+            }
+        });
+        page.update_controls();
         page.start_polling();
         (page, stack.upcast())
     }
@@ -549,9 +575,11 @@ impl AppsPage {
 
     /// The page was shown: load the phone's list once per run.
     pub fn shown(self: &Rc<Self>) {
-        let st = self.state.borrow();
+        let mut st = self.state.borrow_mut();
+        st.shown = true;
         let want = st.connected && !st.fetched && !st.fetching;
         drop(st);
+        self.render_grid();
         if want {
             self.fetch();
         }
@@ -602,7 +630,7 @@ impl AppsPage {
             {
                 let mut st = p.state.borrow_mut();
                 st.fetching = false;
-                st.fetched = true;
+                st.fetched = result.is_ok();
             }
             match result {
                 Ok(apps) => {
@@ -627,27 +655,61 @@ impl AppsPage {
         for tile in st.rows.drain(..) {
             self.flow.remove(&tile.child);
         }
-        icons::rescan();
-        for app in &apps {
-            let (button, icon) = self.app_tile(app, 48);
-            self.flow.append(&button);
-            // FlowBox wraps each child in a FlowBoxChild; that is what we hide when filtering.
-            let child = button
-                .parent()
-                .and_downcast::<gtk::FlowBoxChild>()
-                .expect("flowbox child");
-            st.rows.push(Tile {
-                child,
-                hay: format!("{} {}", app.name, app.pkg).to_lowercase(),
-                icon,
-                query: app.query(),
-            });
-        }
         st.apps = apps;
         drop(st);
-        self.apply_filter();
-        self.rebuild_recent();
+        self.render_grid();
         self.update_controls();
+    }
+
+    fn render_grid(self: &Rc<Self>) {
+        let mut state = self.state.borrow_mut();
+        if !state.shown || state.rows.len() == state.apps.len() {
+            return;
+        }
+        let rendering = std::mem::replace(&mut state.rendering, true);
+        drop(state);
+        self.rebuild_recent();
+        if rendering {
+            return;
+        }
+        self.no_matches.set_visible(false);
+        icons::rescan();
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local(move || {
+            let Some(page) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let mut st = page.state.borrow_mut();
+            // Always read the current list. A refresh can replace it between slices.
+            let query = page.search.text().trim().to_lowercase();
+            let start = Instant::now();
+            while st.rows.len() < st.apps.len() {
+                let app = &st.apps[st.rows.len()];
+                let (button, icon) = page.app_tile(app, 48);
+                let hay = format!("{} {}", app.name, app.pkg).to_lowercase();
+                let query_data = app.query();
+                page.flow.append(&button);
+                let child = button
+                    .parent()
+                    .and_downcast::<gtk::FlowBoxChild>()
+                    .expect("flowbox child");
+                child.set_visible(query.split_whitespace().all(|word| hay.contains(word)));
+                st.rows.push(Tile {
+                    child,
+                    hay,
+                    icon,
+                    query: query_data,
+                });
+                if start.elapsed() >= Duration::from_millis(4) {
+                    return glib::ControlFlow::Continue;
+                }
+            }
+            st.rendering = false;
+            page.no_matches.set_visible(
+                !query.is_empty() && !st.rows.iter().any(|tile| tile.child.is_visible()),
+            );
+            glib::ControlFlow::Break
+        });
     }
 
     /// One app tile: an icon over the name, the package id on hover. `size` is the icon pixel size.
@@ -760,10 +822,15 @@ impl AppsPage {
 
     fn apply_filter(&self) {
         let query = self.search.text().trim().to_lowercase();
-        for tile in &self.state.borrow().rows {
-            tile.child
-                .set_visible(query.split_whitespace().all(|w| tile.hay.contains(w)));
+        let state = self.state.borrow();
+        let mut any = false;
+        for tile in &state.rows {
+            let matched = query.split_whitespace().all(|w| tile.hay.contains(w));
+            tile.child.set_visible(matched);
+            any |= matched;
         }
+        self.no_matches
+            .set_visible(!state.rendering && !query.is_empty() && !any);
     }
 
     fn launch(self: &Rc<Self>, app: &App, button: &gtk::Button) {

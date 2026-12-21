@@ -849,8 +849,8 @@ impl Ui {
             .child(&display_clamp)
             .build();
         let (files, files_w) = FilesPage::build(&toasts);
-        let (_photos, photos_w) = crate::photos::PhotosPage::build(&toasts);
-        let (_timeline, timeline_w) = crate::timeline::TimelinePage::build(&toasts);
+        let (photos, photos_w) = crate::photos::PhotosPage::build(&toasts);
+        let (timeline, timeline_w) = crate::timeline::TimelinePage::build(&toasts);
         let (diagnostics, diagnostics_w) = crate::diagnostics::DiagnosticsPage::build(&toasts);
         let (settings, settings_w) = crate::settings::SettingsPage::build(&toasts);
         views.add_titled_with_icon(&phone_w, Some("phone"), "Phone", "phone-symbolic");
@@ -992,6 +992,8 @@ impl Ui {
                 Some("phone") => ui.load_muted(),
                 Some("apps") => ui.apps.shown(),
                 Some("display") => ui.cross.refresh(),
+                Some("photos") => photos.reload(),
+                Some("timeline") => timeline.reload(),
                 Some("diagnostics") => ui.diagnostics.run_checks(),
                 Some("settings") => ui.settings.load_features(),
                 _ => {}

@@ -41,7 +41,11 @@ pub enum FeatureStatus {
     #[default]
     Available,
     #[serde(rename_all = "camelCase")]
-    Unavailable { reason: String, fix_hint: String },
+    Unavailable {
+        reason: String,
+        #[serde(default)]
+        fix_hint: String,
+    },
 }
 
 #[allow(dead_code)]
@@ -197,7 +201,8 @@ pub enum Event {
 
 /// Starts the subscriber thread. It never panics and exits only when the receiver is dropped.
 pub fn subscribe() -> async_channel::Receiver<Event> {
-    let (tx, rx) = async_channel::unbounded();
+    // Keep the socket reader bounded when the UI is busy, without losing call events.
+    let (tx, rx) = async_channel::bounded(32);
     let tx2 = tx.clone();
     std::thread::Builder::new()
         .name("smartconnectd-subscribe".into())
@@ -509,7 +514,7 @@ pub fn fetch_timeline(
     search: Option<&str>,
 ) -> Result<Vec<TimelineItem>, String> {
     let line = if let Some(q) = search.filter(|s| !s.trim().is_empty()) {
-        format!("timeline search {}", q.trim())
+        serde_json::json!({"cmd":"timeline.search","query":q.trim(),"kind":kind}).to_string()
     } else if let Some(k) = kind.filter(|k| !k.trim().is_empty() && *k != "all") {
         format!("timeline {}", k.trim())
     } else {
@@ -533,5 +538,22 @@ pub fn clear_timeline() -> Result<(), String> {
         Ok(())
     } else {
         Err(rep.message)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_optional_fix_hint_cannot_hide_an_entire_status_update() {
+        let status: Status = serde_json::from_value(serde_json::json!({
+            "connected": true, "capabilities": {
+                "webcam": {"status": "unavailable", "reason": "disabled"}
+            }
+        }))
+        .unwrap();
+        assert!(status.connected);
+        assert!(!status.capabilities.unwrap().webcam.is_available());
     }
 }
