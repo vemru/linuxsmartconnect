@@ -10,6 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The
 
 ### Changed
 
+- Rework the README around installation, pairing and verified features, with current screenshots and links into the guides.
 - Navigate the eight desktop pages from a collapsible sidebar, press Ctrl+1 through Ctrl+8 to switch pages, or press Ctrl+K to search actions.
 - Show the pairing steps on the Phone page and keep notifications and quick replies beside device controls.
 - Load app tiles, diagnostics, settings, photos and history as needed. Photos now has pages, selection and safe saves to Downloads.
