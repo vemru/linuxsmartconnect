@@ -134,15 +134,21 @@ impl Feeder {
         }
         *self.shared.appsrc.lock().unwrap() = found;
     }
+
+    /// Finish outstanding frame requests before the compositor removes an output.
+    pub(super) fn stop(&mut self) {
+        let Some(thread) = self.thread.take() else {
+            return;
+        };
+        self.shared.stop.store(true, Ordering::Relaxed);
+        *self.shared.appsrc.lock().unwrap() = None;
+        let _ = thread.join();
+    }
 }
 
 impl Drop for Feeder {
     fn drop(&mut self) {
-        self.shared.stop.store(true, Ordering::Relaxed);
-        *self.shared.appsrc.lock().unwrap() = None;
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
+        self.stop();
     }
 }
 

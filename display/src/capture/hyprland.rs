@@ -2,8 +2,7 @@
 //! and `hyprctl` for outputs.
 //!
 //! Extend creates a headless output (`hyprctl output create headless SMARTCONNECT-1`), sets its
-//! mode, position (the side the user chose, `desktop::Placement`) and scale with a runtime monitor rule (`hyprctl keyword monitor
-//! NAME,WxH@60,XxY,SCALE`; Hyprland takes any size for headless outputs, portrait included) and
+//! mode, position and scale with a runtime monitor rule (Hyprlang or Lua), and
 //! removes it again on Drop (`hyprctl output remove NAME`). A named real output (`--output`, e.g. a
 //! dummy plug) gets the same rule and is disabled afterwards. Hyprland applies a rule to a headless
 //! output only when it next renders it, which the running screencopy makes happen. After a SIGKILL
@@ -107,6 +106,10 @@ fn hyprctl(args: &[&str]) -> Result<()> {
     let mut argv = vec!["hyprctl"];
     argv.extend_from_slice(args);
     let out = desktop::run_tool(&argv)?;
+    check_reply(&argv, &out)
+}
+
+fn check_reply(argv: &[&str], out: &str) -> Result<()> {
     // hyprctl exits 0 even when a command is refused; it answers "ok" when it was accepted.
     if !out.trim().eq_ignore_ascii_case("ok") {
         bail!("`{}` answered: {}", argv.join(" "), out.trim());
@@ -180,10 +183,11 @@ impl Backend for HyprCapture {
 impl Drop for HyprCapture {
     fn drop(&mut self) {
         let Some(e) = &self.extend else { return };
+        self.feeder.stop();
         let r = if e.created {
             hyprctl(&["output", "remove", &self.output])
         } else {
-            hyprctl(&["keyword", "monitor", &format!("{},disable", self.output)])
+            MonitorRule::Disable.apply(&self.output)
         };
         if let Err(err) = r {
             eprintln!("capture: could not remove {}: {err:#}", self.output);
@@ -234,18 +238,17 @@ pub fn start(mode: &Mode) -> Result<Box<dyn Backend>> {
         let _ = if created {
             hyprctl(&["output", "remove", name])
         } else {
-            hyprctl(&["keyword", "monitor", &format!("{name},disable")])
+            MonitorRule::Disable.apply(name)
         };
     };
     // The first rule before the capture starts (the output must be enabled to be captured); the
     // running capture then lets Hyprland apply it.
-    let feeder = match hyprctl(&[
-        "keyword",
-        "monitor",
-        &rule_text(&name, (width, height), pos, scale),
-    ])
-    .and_then(|_| Feeder::start(&name))
-    {
+    let rule = MonitorRule::Enable {
+        size: (width, height),
+        pos,
+        scale,
+    };
+    let feeder = match rule.apply(&name).and_then(|_| Feeder::start(&name)) {
         Ok(f) => f,
         Err(e) => {
             undo(&name);
@@ -267,8 +270,53 @@ pub fn start(mode: &Mode) -> Result<Box<dyn Backend>> {
     Ok(Box::new(cap))
 }
 
-fn rule_text(name: &str, (w, h): (u32, u32), (x, y): (i32, i32), scale: f64) -> String {
-    format!("{name},{w}x{h}@60,{x}x{y},{scale}")
+enum MonitorRule {
+    Enable {
+        size: (u32, u32),
+        pos: (i32, i32),
+        scale: f64,
+    },
+    Disable,
+}
+
+impl MonitorRule {
+    fn commands(&self, name: &str) -> Result<(String, String)> {
+        // Only pass connector identifiers to the rule parsers. In particular, a
+        // compositor-supplied name must never become executable Lua.
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        {
+            bail!("invalid Hyprland connector name {name:?}");
+        }
+        let (legacy, lua) = match self {
+            Self::Enable {
+                size: (w, h),
+                pos: (x, y),
+                scale,
+            } => (
+                format!("{w}x{h}@60,{x}x{y},{scale}"),
+                format!(r#"mode="{w}x{h}@60",position="{x}x{y}",scale={scale}"#),
+            ),
+            Self::Disable => ("disable".to_owned(), "disabled=true".to_owned()),
+        };
+        Ok((
+            format!("{name},{legacy}"),
+            format!(r#"hl.monitor({{output="{name}",{lua}}})"#),
+        ))
+    }
+
+    fn apply(&self, name: &str) -> Result<()> {
+        let (legacy, lua) = self.commands(name)?;
+        let argv = ["hyprctl", "keyword", "monitor", &legacy];
+        let out = desktop::run_tool(&argv)?;
+        // Lua sessions do not register "keyword". Do not retry rejected rules.
+        if out.trim() == "unknown request" {
+            return hyprctl(&["eval", &lua]);
+        }
+        check_reply(&argv, &out)
+    }
 }
 
 /// Applies the monitor rule and waits until frames (and hyprctl) show the new size. Returns the
@@ -280,7 +328,7 @@ fn apply_rule(
     pos: (i32, i32),
     scale: f64,
 ) -> Result<(i32, i32, u32, u32)> {
-    hyprctl(&["keyword", "monitor", &rule_text(name, size, pos, scale)])?;
+    MonitorRule::Enable { size, pos, scale }.apply(name)?;
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         let mon = outputs()?.into_iter().find(|m| m.name == name);
@@ -325,10 +373,27 @@ mod tests {
         // transform 1 = 90°: portrait logical rect.
         assert_eq!(m[1].output().logical, Some((1536, 0, 610, 1356)));
         assert!(m[1].output().is_virtual && !m[0].output().is_virtual);
+    }
+
+    #[test]
+    fn monitor_rules_cover_hyprlang_and_lua() {
+        let rule = MonitorRule::Enable {
+            size: (2712, 1220),
+            pos: (-1356, 83),
+            scale: 2.0,
+        };
+        let (legacy, lua) = rule.commands(HEADLESS).unwrap();
+        assert_eq!(legacy, "SMARTCONNECT-1,2712x1220@60,-1356x83,2");
         assert_eq!(
-            rule_text("X", (2712, 1220), (1536, 0), 2.0),
-            "X,2712x1220@60,1536x0,2"
+            lua,
+            r#"hl.monitor({output="SMARTCONNECT-1",mode="2712x1220@60",position="-1356x83",scale=2})"#
         );
+        let (legacy, lua) = MonitorRule::Disable.commands("DP-1").unwrap();
+        assert_eq!(legacy, "DP-1,disable");
+        assert_eq!(lua, r#"hl.monitor({output="DP-1",disabled=true})"#);
+        for bad in ["", "DP-1,disable", r#"x"});print(1)--"#] {
+            assert!(rule.commands(bad).is_err());
+        }
     }
 
     /// Live (Hyprland, also nested): cargo test --release -p smartconnect-display hyprland_smoke -- --ignored --nocapture --test-threads=1
