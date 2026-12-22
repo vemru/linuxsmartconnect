@@ -15,6 +15,9 @@ jobs:
     outputs:
       commit: ${{ steps.commit.outputs.sha }}
       asset: ${{ steps.metadata.outputs.asset }}
+      arch_pkg: ${{ steps.metadata.outputs.arch_pkg }}
+      rpm_pkg: ${{ steps.metadata.outputs.rpm_pkg }}
+      deb_pkg: ${{ steps.metadata.outputs.deb_pkg }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -45,7 +48,7 @@ jobs:
     needs: metadata
     uses: ./.github/workflows/rust-checks.yml
 
-  build:
+  build-appimage:
     needs: [metadata, quality]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -59,28 +62,207 @@ jobs:
       - run: bash tests/test_web_install.sh
       - name: Build the x86-64 AppImage
         run: sh packaging/appimage/make-appimage.sh
-      - name: Smoke-test and stage the assets
+      - name: Smoke-test and stage AppImage
         run: |
           bash tests/smoke_appimage.sh "dist/$ASSET"
-          staged="$RUNNER_TEMP/release-assets"
+          staged="$RUNNER_TEMP/pkg-appimage"
           mkdir "$staged"
           install -m755 "dist/$ASSET" "$staged/"
           install -m644 "dist/$ASSET.zsync" "$staged/"
           test -s "$staged/$ASSET.zsync"
           grep -aFxq "Filename: $ASSET" "$staged/$ASSET.zsync"
-          python3 .github/scripts/release_metadata.py --notes "$staged/release-notes.md"
-          cd "$staged"
-          sha256sum "$ASSET" "$ASSET.zsync" > SHA256SUMS
-          sha256sum --strict --check SHA256SUMS
       - uses: actions/upload-artifact@v7
         with:
-          name: appimage-x86-64
+          name: pkg-appimage
+          path: ${{ runner.temp }}/pkg-appimage/
+          if-no-files-found: error
+          compression-level: 0
+
+  build-arch:
+    needs: [metadata, quality]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      ARCH_PKG: ${{ needs.metadata.outputs.arch_pkg }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.metadata.outputs.commit }}
+          persist-credentials: false
+      - name: Build Arch Linux package
+        run: |
+          mkdir -p "$PWD/dist-arch" "$RUNNER_TEMP/cache-arch"
+          docker run --rm \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            -v "$PWD:/src:ro" \
+            -v "$RUNNER_TEMP/cache-arch:/cache" \
+            -v "$PWD/dist-arch:/out" \
+            docker.io/library/archlinux:latest \
+            sh /src/packaging/arch/build-in-container.sh
+          test -s "dist-arch/$ARCH_PKG"
+      - name: Smoke-test Arch package install
+        run: |
+          docker run --rm \
+            -e ARCH_PKG="$ARCH_PKG" \
+            -v "$PWD/dist-arch:/pkg:ro" \
+            docker.io/library/archlinux:latest \
+            bash -euo pipefail -c '
+              pacman -Sy --noconfirm >/dev/null
+              pacman -U --noconfirm "/pkg/$ARCH_PKG" >/dev/null
+              smartconnectd --help | grep -q "Usage:"
+              smartconnect-share --help | grep -q "Usage:"
+              grep -Fqx "Exec=/usr/bin/smartconnect-display" /usr/share/applications/dev.smartconnect.Display.desktop
+              grep -Fq "ExecStart=/usr/bin/smartconnectd" /usr/lib/systemd/user/smartconnectd.service
+              test -x /usr/bin/smartconnect-send
+              echo "Arch package install smoke test passed."
+            '
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pkg-arch
+          path: dist-arch/${{ needs.metadata.outputs.arch_pkg }}
+          if-no-files-found: error
+          compression-level: 0
+
+  build-fedora:
+    needs: [metadata, quality]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RPM_PKG: ${{ needs.metadata.outputs.rpm_pkg }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.metadata.outputs.commit }}
+          persist-credentials: false
+      - name: Build Fedora 44 RPM
+        run: |
+          mkdir -p "$PWD/dist-fedora" "$RUNNER_TEMP/cache-fedora"
+          docker run --rm \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            -v "$PWD:/src:ro" \
+            -v "$RUNNER_TEMP/cache-fedora:/cache" \
+            -v "$PWD/dist-fedora:/out" \
+            docker.io/library/fedora:44 \
+            sh /src/packaging/fedora/build-in-container.sh
+          test -s "dist-fedora/$RPM_PKG"
+      - name: Smoke-test Fedora 44 RPM install
+        run: |
+          docker run --rm \
+            -e RPM_PKG="$RPM_PKG" \
+            -v "$PWD/dist-fedora:/pkg:ro" \
+            docker.io/library/fedora:44 \
+            bash -euo pipefail -c '
+              dnf -y install "/pkg/$RPM_PKG" >/dev/null
+              smartconnectd --help | grep -q "Usage:"
+              smartconnect-share --help | grep -q "Usage:"
+              grep -Fqx "Exec=/usr/bin/smartconnect-display" /usr/share/applications/dev.smartconnect.Display.desktop
+              grep -Fq "ExecStart=/usr/bin/smartconnectd" /usr/lib/systemd/user/smartconnectd.service
+              test -x /usr/bin/smartconnect-send
+              echo "Fedora 44 RPM install smoke test passed."
+            '
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pkg-fedora
+          path: dist-fedora/${{ needs.metadata.outputs.rpm_pkg }}
+          if-no-files-found: error
+          compression-level: 0
+
+  build-debian:
+    needs: [metadata, quality]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      DEB_PKG: ${{ needs.metadata.outputs.deb_pkg }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.metadata.outputs.commit }}
+          persist-credentials: false
+      - name: Build Debian 13 .deb
+        run: |
+          mkdir -p "$PWD/dist-debian" "$RUNNER_TEMP/cache-debian"
+          docker run --rm \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            -v "$PWD:/src:ro" \
+            -v "$RUNNER_TEMP/cache-debian:/cache" \
+            -v "$PWD/dist-debian:/out" \
+            docker.io/library/debian:trixie \
+            sh /src/packaging/debian/build-in-container.sh
+          test -s "dist-debian/$DEB_PKG"
+      - name: Smoke-test Debian 13 .deb install
+        run: |
+          docker run --rm \
+            -e DEB_PKG="$DEB_PKG" \
+            -v "$PWD/dist-debian:/pkg:ro" \
+            docker.io/library/debian:trixie \
+            bash -euo pipefail -c '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get -qq update
+              apt-get -y -qq install "/pkg/$DEB_PKG" >/dev/null
+              smartconnectd --help | grep -q "Usage:"
+              smartconnect-share --help | grep -q "Usage:"
+              grep -Fqx "Exec=/usr/bin/smartconnect-display" /usr/share/applications/dev.smartconnect.Display.desktop
+              grep -Fq "ExecStart=/usr/bin/smartconnectd" /usr/lib/systemd/user/smartconnectd.service
+              test -x /usr/bin/smartconnect-send
+              echo "Debian 13 .deb install smoke test passed."
+            '
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pkg-debian
+          path: dist-debian/${{ needs.metadata.outputs.deb_pkg }}
+          if-no-files-found: error
+          compression-level: 0
+
+  stage:
+    needs: [metadata, build-appimage, build-arch, build-fedora, build-debian]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      ASSET: ${{ needs.metadata.outputs.asset }}
+      ARCH_PKG: ${{ needs.metadata.outputs.arch_pkg }}
+      RPM_PKG: ${{ needs.metadata.outputs.rpm_pkg }}
+      DEB_PKG: ${{ needs.metadata.outputs.deb_pkg }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.metadata.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: pkg-appimage
+          path: ${{ runner.temp }}/release-assets
+      - uses: actions/download-artifact@v8
+        with:
+          name: pkg-arch
+          path: ${{ runner.temp }}/release-assets
+      - uses: actions/download-artifact@v8
+        with:
+          name: pkg-fedora
+          path: ${{ runner.temp }}/release-assets
+      - uses: actions/download-artifact@v8
+        with:
+          name: pkg-debian
+          path: ${{ runner.temp }}/release-assets
+      - name: Generate release notes and SHA256SUMS
+        run: |
+          staged="$RUNNER_TEMP/release-assets"
+          python3 .github/scripts/release_metadata.py --notes "$staged/release-notes.md"
+          cd "$staged"
+          for f in "$ASSET" "$ASSET.zsync" "$ARCH_PKG" "$RPM_PKG" "$DEB_PKG"; do
+            test -s "$f"
+          done
+          sha256sum "$ASSET" "$ASSET.zsync" "$ARCH_PKG" "$RPM_PKG" "$DEB_PKG" > SHA256SUMS
+          sha256sum --strict --check SHA256SUMS
+          ls -la
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-assets
           path: ${{ runner.temp }}/release-assets/
           if-no-files-found: error
           compression-level: 0
 
   provenance:
-    needs: [metadata, build]
+    needs: [metadata, stage]
     if: github.event_name == 'push' && github.repository == 'vemru/linuxsmartconnect' && !github.event.repository.private
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -91,19 +273,22 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: appimage-x86-64
+          name: release-assets
           path: assets
       - uses: actions/attest@v4
         with:
           subject-path: |
             assets/${{ needs.metadata.outputs.asset }}
             assets/${{ needs.metadata.outputs.asset }}.zsync
+            assets/${{ needs.metadata.outputs.arch_pkg }}
+            assets/${{ needs.metadata.outputs.rpm_pkg }}
+            assets/${{ needs.metadata.outputs.deb_pkg }}
 
   publish:
-    needs: [metadata, build, provenance]
+    needs: [metadata, stage, provenance]
     if: >-
       !cancelled() && github.event_name == 'push' && github.repository == 'vemru/linuxsmartconnect' &&
-      needs.metadata.result == 'success' && needs.build.result == 'success' &&
+      needs.metadata.result == 'success' && needs.stage.result == 'success' &&
       ((github.event.repository.private && needs.provenance.result == 'skipped') || needs.provenance.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -119,7 +304,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: appimage-x86-64
+          name: release-assets
           path: ${{ runner.temp }}/assets
       - name: Verify the staged release digests
         working-directory: ${{ runner.temp }}/assets

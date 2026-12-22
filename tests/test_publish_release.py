@@ -12,8 +12,14 @@ import publish_release as publish
 
 
 class PublishTests(unittest.TestCase):
-    assets = ["Smart_Connect-1.2.3-anylinux-x86_64.AppImage",
-              "Smart_Connect-1.2.3-anylinux-x86_64.AppImage.zsync", "SHA256SUMS"]
+    assets = [
+        "Smart_Connect-1.2.3-anylinux-x86_64.AppImage",
+        "Smart_Connect-1.2.3-anylinux-x86_64.AppImage.zsync",
+        "smartconnect-linux-1.2.3-1-x86_64.pkg.tar.zst",
+        "smartconnect-linux-1.2.3-1.fc44.x86_64.rpm",
+        "smartconnect-linux_1.2.3-1_amd64.deb",
+        "SHA256SUMS",
+    ]
 
     def test_annotated_and_lightweight_tags(self):
         commit = json.dumps({"object": {"type": "commit", "sha": "verified"}}).encode()

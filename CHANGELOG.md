@@ -8,6 +8,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The
 
 ## [Unreleased]
 
+### Added
+
+- Build and publish native x86-64 release packages for Arch Linux (`.pkg.tar.zst`), Fedora 44 (`.rpm`), and Debian 13 / Ubuntu 25.04+ (`.deb`) alongside the AppImage, each smoke-tested in a clean container and covered by `SHA256SUMS` and provenance attestation.
+
 ## [0.5.0] - 2026-12-23
 
 ### Changed

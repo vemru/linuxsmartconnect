@@ -67,6 +67,7 @@ package() {
     install -Dm755 "$rel/$b" "$pkgdir/usr/bin/$b"
   done
   install -Dm755 "$_root/packaging/smartconnect-share" "$pkgdir/usr/bin/smartconnect-share"
+  install -Dm755 "$_root/packaging/smartconnect-send" "$pkgdir/usr/bin/smartconnect-send"
 
   # The unit in the repository runs ~/.local/bin/smartconnectd; here it is /usr/bin.
   install -d "$pkgdir/usr/lib/systemd/user"
@@ -79,6 +80,8 @@ package() {
   install -Dm644 "$_root/packaging/dev.smartconnect.Share.desktop" \
     "$pkgdir/usr/share/applications/dev.smartconnect.Share.desktop"
   install -Dm644 "$_root/packaging/dev.smartconnect.Display.desktop" \
+    "$pkgdir/usr/share/applications/dev.smartconnect.Display.desktop"
+  sed -i 's|^Exec=smartconnect-display$|Exec=/usr/bin/smartconnect-display|' \
     "$pkgdir/usr/share/applications/dev.smartconnect.Display.desktop"
   install -Dm644 "$_root/packaging/dev.smartconnect.Linux.svg" \
     "$pkgdir/usr/share/icons/hicolor/scalable/apps/dev.smartconnect.Linux.svg"

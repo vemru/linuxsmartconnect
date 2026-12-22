@@ -1,10 +1,12 @@
 # Releasing smartconnect-linux
 
-GitHub Actions builds the x86-64 AppImage from the chosen commit, runs the locked
-Rust checks, tests installation in an isolated home, and verifies the release
-assets. The version must match across all workspace packages, the Arch PKGBUILD
-and a dated section of [CHANGELOG.md](../CHANGELOG.md). That section becomes
-the GitHub Release body.
+GitHub Actions builds four x86-64 release targets from the chosen commit
+(AppImage, Arch Linux `.pkg.tar.zst`, Fedora 44 `.rpm`, and Debian 13 `.deb`
+for Debian 13 / Ubuntu 25.04+), runs the locked Rust checks, smoke-tests each
+package in a clean container or isolated home, and verifies the release assets.
+The version must match across all workspace packages, the Arch PKGBUILD and a
+dated section of [CHANGELOG.md](../CHANGELOG.md). That section becomes the
+GitHub Release body.
 
 ## First-time repository setup
 

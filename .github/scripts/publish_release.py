@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from release_metadata import may_be_latest, version_metadata
+from release_metadata import expected_assets, may_be_latest, version_metadata
 
 
 def gh(*args):
@@ -61,8 +61,8 @@ def main():
     version = args.tag[1:]
     _, prerelease = version_metadata(version)
     repo = args.repo
-    appimage = f"Smart_Connect-{version}-anylinux-x86_64.AppImage"
-    assets = {name: args.directory / name for name in (appimage, f"{appimage}.zsync", "SHA256SUMS")}
+    asset_names = (*expected_assets(version), "SHA256SUMS")
+    assets = {name: args.directory / name for name in asset_names}
     expected = {name: file_digest(path) for name, path in assets.items()}
     verify_remote_tag(repo, args.tag, args.commit)
     current, found = checked_release(repo, args.tag, expected)
