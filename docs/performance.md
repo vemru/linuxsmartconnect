@@ -1,23 +1,23 @@
 # Desktop performance and verification
 
 Measured on Fedora 45, x86-64, with Rust 1.98.1 and the locked release workspace.
-The reference build is `49741de` and the revised build is `3a209e4`. Both ran on the
+The reference build is `49741de` and the revised build is `ac6a574`. Both ran on the
 same machine. The figures describe local operations with synthetic phone data.
 
 | Workload | Before | After | Change |
 |---|---:|---:|---:|
-| Browse 5,000 local files in 50 consecutive pages | 1,003.09 ms | 23.16 ms | 43.3× faster |
-| Query the idle mirror host for sessions | 8.43 ms | 0.52 ms | 16.1× faster |
-| Mirror query 95th percentile | 14.80 ms | 1.04 ms | 14.2× faster |
-| Launch through first status processing with 400 cached apps | 960 ms | 502 ms | 1.91× faster |
-| GTK process resident memory after first status | 168.47 MiB | 155.01 MiB | 8.0% lower |
+| Browse 5,000 local files in 50 consecutive pages | 1,203.56 ms | 26.09 ms | 46.1× faster |
+| Query the idle mirror host for sessions | 8.36 ms | 0.63 ms | 13.2× faster |
+| Mirror query 95th percentile | 14.69 ms | 0.79 ms | 18.7× faster |
+| Launch through first status processing with 400 cached apps | 954.44 ms | 659.58 ms | 1.45× faster |
+| GTK process resident memory after first status | 168.93 MiB | 162.94 MiB | 3.5% lower |
 | Control requests through a burst of 20 battery updates | 27 | 4 | 85% fewer |
-| Idle mirror main thread voluntary context switches per second | 66.25 | 0 | None observed during sampling |
+| Idle mirror main thread voluntary context switches per second | 66 | 0 | None observed during sampling |
 
 The first settings write missed a three-second deadline in both reference runs. After the
-fix it took 0.38 and 0.65 ms, with plugin checks already performed at daemon startup.
-Sixteen subsequent writes had a median of 0.34 ms. A timeout gives no completion time
-to use for a speedup ratio.
+fix the first write took 0.37 and 1.46 ms, with plugin checks already performed at daemon
+startup. The sixteen subsequent writes had a median of 0.28 ms. A timeout gives no
+completion time to use for a speedup ratio.
 
 ## What the tests measure
 
@@ -78,7 +78,39 @@ The revised build passed three WebRTC loopback cases and a real FUSE mount with 
 server restart. Private GNOME sessions exercised mirror, extend, rotation, placement,
 layout restoration, input, PipeWire monitor audio using a virtual sink, Wayland-to-X11
 clipboard transfer, desktop notifications, the screencast portal picker and file dialogs.
-These use virtual monitors and test data. The default release suite passed 386 Rust tests
-and skipped 22 opt-in tests. Sixteen of those also passed when explicitly run, including
-the directory benchmark. The remaining six need niri or Hyprland. Neither compositor
-was installed. A physical phone remains unverified.
+These checks use virtual monitors and test data.
+
+After the compositor fixes, the locked release suite passed 389 Rust tests. Of
+the 22 tests skipped by default, 19 passed separately, including the directory
+benchmark. On nested Hyprland 0.57.2, both the Lua and Hyprlang configurations
+passed the display creation, rotation, removal and video delivery tests.
+
+On nested niri 26.04 with a vertically flipped output, the test window initially
+received a pointer at Y = 290 when the phone coordinate mapped to Y = 510.
+After the fix, both pinned and unpinned pointers reached Y = 510 and returned to
+their starting point. The three remaining tests need a native niri session.
+Mirror timed out because the nested compositor reported no GBM device. The two
+Extend tests also require a spare connector or virtual kernel display.
+
+## Physical phone verification
+
+Separate tests used a paired Motorola Edge 50 Neo running Android 16. File transfers
+in both directions matched their expected SHA-256 digests. Two storage permission
+cycles verified that a file readable through the mount became inaccessible when
+access was revoked. Notification replies, clipboard transfer, gallery saves, mirroring,
+app streaming and touch input in both desktop modes also worked. When the user
+answered an incoming call on the handset, Linux showed the active call and closed
+the call window on hang-up.
+
+Cross Control used the release helper, GNOME's InputCapture portal and a private
+GNOME desktop. An automated pointer crossed the right edge three times. A temporary
+Android test app recorded all six clicks in the two-pass repeat. The pointer returned
+twice through the edge and once with Ctrl+Alt+Esc. This tests the portal and the
+phone input path without relying on a physical mouse.
+
+Bluetooth wake missed the phone during early background trials. Three trials
+succeeded after restarting Smart Connect on Android. In a later session the daemon
+reconnected after four restarts in 14.24, 18.77, 13.16 and 15.76 seconds, including
+startup. Each used Bluetooth after the Wi-Fi dial failed. The last restart followed
+185 seconds of background connectivity. Overnight and suspend/resume reliability
+remain unverified.
