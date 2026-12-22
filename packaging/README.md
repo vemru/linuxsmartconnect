@@ -17,7 +17,9 @@ and the Noctalia (Quickshell) panel plugin. `install.sh` copies this file to
 
 ## Prerequisites
 
-- Rust 1.88 or newer, and the libraries listed in the installation docs (`docs/installation.md`):
+- Rust and Cargo 1.96 or newer (on Fedora/Nobara and Debian/Ubuntu, `cargo` is packaged separately
+  from `rust`/`rustc`; Arch's `rust` includes both), and the libraries listed in the installation
+  docs (`docs/installation.md`):
   `dbus`, GStreamer (with gst-plugins-bad and libnice), GTK 4.18 and libadwaita 1.7.
 - At run time: `wl-clipboard` (clipboard sync), `avahi` with `avahi-daemon` running (Wi-Fi
   reconnect), `bluez` with `bluetooth` running (Bluetooth wake).

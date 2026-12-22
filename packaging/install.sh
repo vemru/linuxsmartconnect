@@ -92,7 +92,15 @@ fi
 
 # ---- build ----
 if [ "$BUILD" = 1 ]; then
-  command -v "$CARGO" >/dev/null 2>&1 || die "cargo not found: install current stable Rust (rustup, or your distribution's rust package)"
+  if ! command -v "$CARGO" >/dev/null 2>&1; then
+    if [ "$CARGO" = cargo ] && command -v rustc >/dev/null 2>&1; then
+      die "cargo not found (rustc is installed, but Cargo is packaged separately on some distributions): install cargo (Fedora/Nobara: 'sudo dnf install cargo'; Debian/Ubuntu: 'sudo apt install cargo') or install Rust with rustup (https://rustup.rs)"
+    elif [ "$CARGO" = cargo ]; then
+      die "cargo not found: install current stable Rust and Cargo (https://rustup.rs, or your distribution's packages: Fedora/Nobara 'sudo dnf install rust cargo', Debian/Ubuntu 'sudo apt install cargo', Arch 'sudo pacman -S rust')"
+    else
+      die "$CARGO not found: check your CARGO environment variable or install Rust and Cargo (https://rustup.rs)"
+    fi
+  fi
   # The build needs these libraries' development files; say which package is missing before cargo
   # stops halfway with a pkg-config error.
   if command -v pkg-config >/dev/null 2>&1; then
