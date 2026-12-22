@@ -22,6 +22,18 @@ def version_metadata(version):
     return (f"{core}{channel}.{number}", True) if channel else (core, False)
 
 
+def expected_assets(version):
+    arch_version, _ = version_metadata(version)
+    appimage = f"Smart_Connect-{version}-anylinux-x86_64.AppImage"
+    return (
+        appimage,
+        f"{appimage}.zsync",
+        f"smartconnect-linux-{arch_version}-1-x86_64.pkg.tar.zst",
+        f"smartconnect-linux-{version}-1.fc44.x86_64.rpm",
+        f"smartconnect-linux_{version}-1_amd64.deb",
+    )
+
+
 def may_be_latest(tag, published_tags):
     def stable_tuple(value):
         if re.fullmatch(rf"v{STABLE}", value):
@@ -87,10 +99,14 @@ def main():
         parser.exit(1, f"{error}\n")
     args.notes.write_text(notes)
     if "GITHUB_OUTPUT" in os.environ:
+        appimage, _, arch_pkg, rpm_pkg, deb_pkg = expected_assets(version)
         with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
             print(f"version={version}", file=output)
             print(f"prerelease={str(prerelease).lower()}", file=output)
-            print(f"asset=Smart_Connect-{version}-anylinux-x86_64.AppImage", file=output)
+            print(f"asset={appimage}", file=output)
+            print(f"arch_pkg={arch_pkg}", file=output)
+            print(f"rpm_pkg={rpm_pkg}", file=output)
+            print(f"deb_pkg={deb_pkg}", file=output)
 
 
 if __name__ == "__main__":

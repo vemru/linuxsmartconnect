@@ -114,27 +114,32 @@ for f in "${FILES[@]}"; do
     fi
     # Generate unique non-colliding name
     if [ -d "$real_item" ]; then
-      target="${REAL_SHARE_DIR}/${base}_$(date +%s%N | cut -b1-4)"
+      stem="$base"
+      ext=""
     else
       stem="${base%.*}"
-      ext="${base##*.}"
-      if [ "$stem" = "$ext" ]; then
-        target="${REAL_SHARE_DIR}/${base}_$(date +%s%N | cut -b1-4)"
-      else
-        target="${REAL_SHARE_DIR}/${stem}_$(date +%s%N | cut -b1-4).${ext}"
+      ext=".${base##*.}"
+      if [ "$stem" = "${base##*.}" ] || [ -z "$stem" ]; then
+        stem="$base"
+        ext=""
       fi
     fi
+    n=1
+    while [ -e "${REAL_SHARE_DIR}/${stem}_${n}${ext}" ]; do
+      n=$((n + 1))
+    done
+    target="${REAL_SHARE_DIR}/${stem}_${n}${ext}"
   fi
 
   if [ -f "$real_item" ]; then
-    if ln "$real_item" "$target" 2>/dev/null || cp -a "$real_item" "$target" 2>/dev/null; then
+    if ln "$real_item" "$target" 2>/dev/null || cp -an "$real_item" "$target" 2>/dev/null; then
       count=$((count + 1))
       [ -z "$first_file" ] && first_file="$base"
     else
       failed=$((failed + 1))
     fi
   elif [ -d "$real_item" ]; then
-    if cp -a "$real_item" "$target" 2>/dev/null; then
+    if cp -an "$real_item" "$target" 2>/dev/null; then
       count=$((count + 1))
       [ -z "$first_file" ] && first_file="$base"
     else
@@ -181,7 +186,19 @@ if [ "$count" -gt 0 ]; then
       FILES_BIN=$(command -v smartconnect-files) || FILES_BIN="$HOME/.local/bin/smartconnect-files"
     fi
     if [ -x "$FILES_BIN" ]; then
-      nohup "$FILES_BIN" serve --sharedir "$REAL_SHARE_DIR" >> "$share_log" 2>&1 &
+      declare -a serve_args=(serve --sharedir "$REAL_SHARE_DIR")
+      # Honor GUI read-only / hidden preferences; if gui.json exists but cannot be parsed,
+      # default safely to --read-only so deletions are not enabled accidentally.
+      if [ -f "$CONFIG_FILE" ]; then
+        if ro_val="$(jq -r 'if .files.shareReadOnly == true then "true" elif .files.shareReadOnly == false then "false" else "false" end' "$CONFIG_FILE" 2>/dev/null)"; then
+          [ "$ro_val" = "true" ] && serve_args+=(--read-only)
+          hid_val="$(jq -r 'if .files.shareHidden == true then "true" else "false" end' "$CONFIG_FILE" 2>/dev/null || printf 'false')"
+          [ "$hid_val" = "true" ] && serve_args+=(--include-hidden)
+        else
+          serve_args+=(--read-only)
+        fi
+      fi
+      nohup "$FILES_BIN" "${serve_args[@]}" >> "$share_log" 2>&1 &
     fi
   fi
 fi

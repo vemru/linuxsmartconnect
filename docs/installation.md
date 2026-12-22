@@ -176,11 +176,11 @@ app. On Arch the headers ship in the packages above.
 ### Debian and Ubuntu (untested)
 
 Package names for the same pieces. You need a release that has GTK 4.18 and libadwaita 1.7 for the
-GTK app (Debian 13, Ubuntu 25.04 or newer). Install Rust with [rustup](https://rustup.rs) if the
-distribution's `rustc` is older than the locked dependency requirements.
+GTK app (Debian 13 or newer). Install Rust and Cargo with [rustup](https://rustup.rs), since the
+distribution's `rustc` and `cargo` packages are older than the locked dependency requirements.
 
 ```sh
-sudo apt install git build-essential pkg-config cargo libdbus-1-dev libwayland-dev \
+sudo apt install git build-essential pkg-config libdbus-1-dev libwayland-dev \
   avahi-daemon avahi-utils bluez wl-clipboard network-manager fuse3 \
   libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev \
   gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \

@@ -28,6 +28,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: policy
+        name: Evaluate PR route and changelog
         run: python3 .github/scripts/check-pr.py
 
   rust:
@@ -52,11 +53,14 @@ jobs:
           persist-credentials: false
       - name: Check packaging scripts
         run: |
-          shellcheck -x -P SCRIPTDIR packaging/*.sh packaging/appimage/*.sh packaging/smartconnect-{send,share}
+          shellcheck -x -P SCRIPTDIR packaging/*.sh packaging/appimage/*.sh packaging/{arch,fedora,debian}/build-in-container.sh packaging/smartconnect-{send,share}
           shellcheck -s bash packaging/arch/{PKGBUILD,smartconnect-linux.install}
-      - run: bash tests/test_smartconnect_share.sh
-      - run: bash tests/test_web_install.sh
-      - run: python3 -m unittest discover -s tests -p 'test_*.py'
+      - name: Test smartconnect-share
+        run: bash tests/test_smartconnect_share.sh
+      - name: Test web-install
+        run: bash tests/test_web_install.sh
+      - name: Run Python unit tests
+        run: python3 -m unittest discover -s tests -p 'test_*.py'
 
   secret-scan:
     name: Secret Scanning (Gitleaks)
@@ -72,11 +76,19 @@ jobs:
           persist-credentials: false
 
       - name: Run Gitleaks
-        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e  # v3.0.0
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          GITLEAKS_ENABLE_COMMENTS: 'false'
-          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: 'false'
+        run: |
+          set -euo pipefail
+          command -v jq >/dev/null
+          tool_dir=$(mktemp -d)
+          trap 'rm -rf -- "$tool_dir"' EXIT
+          archive=gitleaks_8.30.1_linux_x64.tar.gz
+          curl --retry 3 -fsSL -o "$tool_dir/$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/$archive"
+          (cd "$tool_dir" && printf '%s  %s\n' \
+            551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb "$archive" | sha256sum --check)
+          tar -xzf "$tool_dir/$archive" -C "$tool_dir" gitleaks
+          "$tool_dir/gitleaks" git --log-opts=HEAD --redact=100
+          PATH="$tool_dir:$PATH" python3 tests/test_opencode_workflow.py
 
   install-smoke-test:
     needs: changes
@@ -137,8 +149,22 @@ jobs:
     needs: [changes, rust, docs, packaging, secret-scan, install-smoke-test]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read
+      actions: read
     steps:
+      - name: Fetch current run and job proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          proof_dir="$RUNNER_TEMP/ci-proof"
+          mkdir -p "$proof_dir"
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            > "$proof_dir/run.json"
+          gh api --paginate --slurp \
+            "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100" \
+            > "$proof_dir/jobs.json"
       - name: Require successful checks for the selected route
         env:
           ROUTE: ${{ needs.changes.outputs.route }}
@@ -161,3 +187,26 @@ jobs:
             *) exit 1 ;;
           esac
           test "$RUST" = "$expected" && test "$PACKAGING" = "$expected" && test "$INSTALL" = "$expected"
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify GitHub Actions job and step proof
+        env:
+          ROUTE: ${{ needs.changes.outputs.route }}
+          NOTES_OK: ${{ needs.changes.outputs.notes-ok }}
+          EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          CONTEXT_SHA: ${{ github.sha }}
+        run: |
+          proof_dir="$RUNNER_TEMP/ci-proof"
+          python3 .github/scripts/verify_proof.py ci \
+            --run-json "$proof_dir/run.json" \
+            --jobs-json "$proof_dir/jobs.json" \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --expected-head-sha "$EXPECTED_HEAD_SHA" \
+            --context-sha "$CONTEXT_SHA" \
+            --event "$GITHUB_EVENT_NAME" \
+            --route "$ROUTE" \
+            --notes-ok "$NOTES_OK" \
+            --summary "$GITHUB_STEP_SUMMARY"

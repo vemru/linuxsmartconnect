@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from release_metadata import may_be_latest, version_metadata
+from release_metadata import expected_assets, may_be_latest, version_metadata
 
 
 def gh(*args):
@@ -32,10 +32,11 @@ def checked_release(repo, tag, expected):
     found = {}
     for asset in current["assets"]:
         name = asset["name"]
-        if (name in found or name not in expected or asset["state"] != "uploaded"
-                or asset["digest"] != expected[name]):
+        digest = asset.get("digest")
+        if (name in found or name not in expected or asset.get("state") != "uploaded"
+                or not digest or digest != expected[name]):
             raise ValueError(f"Existing release has an unexpected or mismatched asset: {name!r}")
-        found[name] = asset["digest"]
+        found[name] = digest
     return current, set(found)
 
 
@@ -47,6 +48,15 @@ def verify_remote_tag(repo, tag, commit):
         obj = json.loads(gh("api", f"repos/{repo}/git/tags/{obj['sha']}"))["object"]
     if obj["type"] != "commit" or obj["sha"] != commit:
         raise ValueError("The remote tag no longer points to the verified commit.")
+
+
+def verify_published_release(repo, tag, commit, expected, prerelease):
+    published, found = checked_release(repo, tag, expected)
+    if not published or published.get("draft") is not False:
+        raise ValueError("The release was not published.")
+    if found != expected.keys() or published.get("prerelease") is not prerelease:
+        raise ValueError("Published release differs from this run.")
+    verify_remote_tag(repo, tag, commit)
 
 
 def main():
@@ -61,8 +71,8 @@ def main():
     version = args.tag[1:]
     _, prerelease = version_metadata(version)
     repo = args.repo
-    appimage = f"Smart_Connect-{version}-anylinux-x86_64.AppImage"
-    assets = {name: args.directory / name for name in (appimage, f"{appimage}.zsync", "SHA256SUMS")}
+    asset_names = (*expected_assets(version), "SHA256SUMS")
+    assets = {name: args.directory / name for name in asset_names}
     expected = {name: file_digest(path) for name, path in assets.items()}
     verify_remote_tag(repo, args.tag, args.commit)
     current, found = checked_release(repo, args.tag, expected)
@@ -89,9 +99,11 @@ def main():
         if not item["draft"] and not item["prerelease"]
     )
     latest = may_be_latest(args.tag, stable_tags)
-    print(gh("release", "edit", args.tag, "--repo", repo, "--draft=false",
-                 "--notes-file", str(args.directory / "release-notes.md"),
-                 f"--prerelease={str(prerelease).lower()}", f"--latest={str(latest).lower()}").decode().strip())
+    output = gh("release", "edit", args.tag, "--repo", repo, "--draft=false",
+                "--notes-file", str(args.directory / "release-notes.md"),
+                f"--prerelease={str(prerelease).lower()}", f"--latest={str(latest).lower()}")
+    verify_published_release(repo, args.tag, args.commit, expected, prerelease)
+    print(output.decode().strip())
 
 
 if __name__ == "__main__":
