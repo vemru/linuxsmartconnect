@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
 ### Changed
 
 - Rework the README around installation, pairing and verified features, with current screenshots and links into the guides.
@@ -29,6 +31,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The
 - Parse `--json` after a Timeline search as an output option so it no longer changes the results.
 - Keep notification reply focus during sends and ignore a second submission while the first is pending.
 - Recognize a single active virtual primary display in a headless GNOME session.
+- Clarify in `packaging/install.sh` and the installation docs that `cargo` is packaged separately from `rust`/`rustc` on Fedora/Nobara and Debian/Ubuntu (#18).
 - Verify the downloaded AppImage against the published SHA-256 digest before installing. AppImage
   setup also installs the send/share helpers and the share launcher.
 - Keep building with rustls 0.23.48: its `ring` provider is now deprecated for lacking

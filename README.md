@@ -65,7 +65,7 @@ vary by desktop.
 
 ### Build from source
 
-Install **Git**, **stable Rust 1.96 or newer**, and the packages for your distribution.
+Install **Git**, **stable Rust and Cargo 1.96 or newer**, and the packages for your distribution.
 Follow the [system service setup](docs/installation.md#system-services) before building.
 
 [Arch Linux](docs/installation.md#arch-linux) · [Debian and Ubuntu](docs/installation.md#debian-and-ubuntu-untested) · [Fedora](docs/installation.md#fedora-untested)

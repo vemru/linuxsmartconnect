@@ -72,7 +72,7 @@ Set `PREFIX` to choose where the installer puts executable links.
 | Phone | A Motorola phone with the Smart Connect app. Tested: motorola edge 60 stylus with Smart Connect 09.0.3.013. Nothing is installed on the phone. |
 | Network | Phone and PC on the same Wi-Fi network and subnet (discovery uses mDNS), able to reach each other. Video goes directly between them over UDP, on the address the phone reached the daemon on (see [Troubleshooting](troubleshooting.md#mirroring-and-app-streaming) for networks where that isn't enough). |
 | Desktop | A Wayland compositor started as part of a systemd user session (`graphical-session.target`), plus a notification daemon. Developed on niri 26.04 with Noctalia Shell on Arch Linux. |
-| Rust | Use current stable Rust. The locked dependencies require at least 1.96 and CI tests stable. |
+| Rust | Use current stable Rust and Cargo. The locked dependencies require at least 1.96 and CI tests stable. |
 
 What each feature needs on the desktop side:
 
@@ -180,7 +180,7 @@ GTK app (Debian 13, Ubuntu 25.04 or newer). Install Rust with [rustup](https://r
 distribution's `rustc` is older than the locked dependency requirements.
 
 ```sh
-sudo apt install git build-essential pkg-config libdbus-1-dev libwayland-dev \
+sudo apt install git build-essential pkg-config cargo libdbus-1-dev libwayland-dev \
   avahi-daemon avahi-utils bluez wl-clipboard network-manager fuse3 \
   libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev \
   gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
@@ -191,12 +191,15 @@ sudo apt install git build-essential pkg-config libdbus-1-dev libwayland-dev \
 ### Fedora (untested)
 
 ```sh
-sudo dnf install git gcc pkgconf-pkg-config dbus-devel wayland-devel \
+sudo dnf install git gcc pkgconf-pkg-config rust cargo dbus-devel wayland-devel \
   avahi avahi-tools bluez wl-clipboard NetworkManager fuse3 \
   gstreamer1-devel gstreamer1-plugins-base-devel gstreamer1-plugins-bad-free-devel \
   gstreamer1-plugins-good gstreamer1-plugins-bad-free libnice-gstreamer1 \
   gtk4-devel libadwaita-devel
 ```
+
+On Fedora and Nobara, the `rust` package does not include `cargo`, so install `cargo` as well
+(or use [rustup](https://rustup.rs) if the distribution's `rustc` is older than 1.96).
 
 Fedora's default repositories may not ship a working H.264 decoder. Use the loop above to check that
 `vah264dec` or `avdec_h264` exists. If neither does, the RPM Fusion GStreamer and VA driver packages
