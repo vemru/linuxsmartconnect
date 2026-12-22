@@ -31,8 +31,9 @@ su - builder -c "
   set -eu
   export CARGO_HOME=/cache/cargo RUSTUP_HOME=/cache/rustup
   if [ ! -x \"\$CARGO_HOME/bin/rustup\" ]; then
-    tmp_init=\$(mktemp)
-    trap 'rm -f \"\$tmp_init\"' EXIT
+    tmp_dir=\$(mktemp -d)
+    trap 'rm -rf \"\$tmp_dir\"' EXIT
+    tmp_init=\"\$tmp_dir/rustup-init\"
     curl -fsSL -o \"\$tmp_init\" 'https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init'
     printf '%s  %s\n' '${RUSTUP_SHA256}' \"\$tmp_init\" | sha256sum --check
     chmod 755 \"\$tmp_init\"
