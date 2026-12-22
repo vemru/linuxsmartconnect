@@ -10,14 +10,13 @@ assets. The version must match across all workspace packages, the Arch PKGBUILD
 and a dated section of [CHANGELOG.md](../CHANGELOG.md). That section becomes the
 GitHub Release body.
 
-Note: `ci-ok` is not currently required by branch protection on `master`;
-verify branch protection settings separately before relying on automated
-merge gating.
+Branch protection on `master` requires `ci-ok` alongside the existing GitHub
+Actions checks (admin bypass unchanged).
 
 ## First-time repository setup
 
-1. Enable GitHub Actions. Once the CI check appears on a PR to `master`, make
-   `ci-ok` the only required CI status and remove old required job names.
+1. Enable GitHub Actions. Once the CI check appears on a PR to `master`, require
+   `ci-ok` alongside the existing GitHub Actions checks.
 2. Restrict creation, modification and deletion of `v*` tags to maintainers
    permitted to release. Scope publishing to `vemru/linuxsmartconnect`.
 3. Ensure the Actions policy permits built-in artifact uploads and the publish

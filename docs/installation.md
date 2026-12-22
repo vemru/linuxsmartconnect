@@ -4,7 +4,8 @@ This page covers what to install, how to build and install everything, how to ru
 systemd user service, which firewall ports to open, and how to set up the optional front-ends. The
 [README quick start](../README.md#installation) is the short version.
 
-- [AppImage](#appimage): the easiest way, any distribution, nothing to build
+- [AppImage](#appimage): portable single file, any distribution, nothing to build
+- [Release packages](#release-packages): prebuilt Arch Linux (`.pkg.tar.zst`), Fedora 44 (`.rpm`), and Debian 13 (`.deb`) packages
 - [What you need](#what-you-need)
 - [Packages](#packages): [Arch Linux](#arch-linux), [Debian and Ubuntu](#debian-and-ubuntu-untested), [Fedora](#fedora-untested)
 - [System services](#system-services)
@@ -64,6 +65,39 @@ For the command-line installer, install `curl`, `jq` and `sha256sum`, then run
 requires its matching entry in `SHA256SUMS` and runs the verified AppImage's installer.
 Use the manual download above for older releases without a checksum manifest.
 Set `PREFIX` to choose where the installer puts executable links.
+
+## Release packages
+
+Download your package and `SHA256SUMS` from the [same release](https://github.com/vemru/linuxsmartconnect/releases).
+The examples below use version 0.5.1. For a newer release, use its exact filename.
+
+| Distribution | Asset | Install |
+|---|---|---|
+| Arch Linux | `smartconnect-linux-0.5.1-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./smartconnect-linux-0.5.1-1-x86_64.pkg.tar.zst` |
+| Fedora 44 | `smartconnect-linux-0.5.1-1.fc44.x86_64.rpm` | `sudo dnf install ./smartconnect-linux-0.5.1-1.fc44.x86_64.rpm` |
+| Debian 13 (trixie) | `smartconnect-linux_0.5.1-1_amd64.deb` | `sudo apt install ./smartconnect-linux_0.5.1-1_amd64.deb` |
+
+Before installing, run this in the download directory. Confirm the exact package filename appears with an `OK` result.
+
+```sh
+sha256sum --ignore-missing --check SHA256SUMS
+```
+
+All three packages install the binaries to `/usr/bin`, the systemd user unit to
+`/usr/lib/systemd/user/smartconnectd.service`, desktop launchers and icon, and a copy of the
+Noctalia plugin under `/usr/share/smartconnect-linux/noctalia-plugin/smart-connect`. On Arch
+prereleases, the package filename omits the hyphen (e.g. `0.5.1rc.1` for `v0.5.1-rc.1`).
+
+After installing, enable the daemon for your user and pair:
+
+```sh
+systemctl --user enable --now smartconnectd
+smartconnectd pair
+```
+
+On Fedora 44, default repositories may not include an H.264 decoder (`vah264dec` or `avdec_h264`);
+see [Fedora (untested)](#fedora-untested) if video stays blank. Use either a native package or
+`install.sh`, not both.
 
 ## What you need
 

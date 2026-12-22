@@ -81,8 +81,9 @@ Run the installer as your regular user. It builds the workspace, installs the pr
 `smartconnectd` user service.
 
 <details>
-<summary>AppImage, optional components, and removal</summary>
+<summary>AppImage, release packages, optional components, and removal</summary>
 
+- Prebuilt x86_64 **release packages** are published for Arch Linux (`.pkg.tar.zst`), Fedora 44 (`.rpm`), and Debian 13 (`.deb`); see [release packages](docs/installation.md#release-packages).
 - If a release includes an **x86_64 AppImage**, [open it and choose Set up](docs/installation.md#appimage). **Try without installing** keeps the service running only while the app is open.
 - For file browsing, install `fusermount3`. See [optional kernel modules](docs/installation.md#optional-kernel-modules) for webcam output and desktop extension on niri.
 - To use the shell panel, follow the [Noctalia plugin setup](docs/installation.md#noctalia-plugin).
