@@ -33,6 +33,8 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
 };
 
 use super::Sink;
+use crate::desktop::Desktop;
+use wl_output::Transform;
 
 #[derive(Default)]
 struct State {
@@ -43,6 +45,7 @@ struct State {
 #[derive(Clone, Debug)]
 struct OutputInfo {
     wl: WlOutput,
+    transform: Transform,
     /// Connector name (wl_output v4 `name`, or xdg-output `name`), e.g. "eDP-1", "Virtual-1".
     name: Option<String>,
     /// Logical geometry from xdg-output (w == 0 until known).
@@ -67,6 +70,7 @@ pub struct WlrSink {
     /// Index into `state.outputs` when the virtual pointer is bound to one output
     /// (`create_virtual_pointer_with_output`); absolute motion is then relative to that output.
     pinned: Option<usize>,
+    niri: bool,
     target: (i32, i32, u32, u32),
     epoch: Instant,
 }
@@ -102,6 +106,7 @@ impl WlrSink {
                 }
                 state.outputs.push(OutputInfo {
                     wl,
+                    transform: Transform::Normal,
                     name: None,
                     x: 0,
                     y: 0,
@@ -172,6 +177,7 @@ impl WlrSink {
             pointer,
             keyboard,
             pinned,
+            niri: Desktop::detect() == Desktop::Niri,
             target,
             epoch: Instant::now(),
         })
@@ -188,6 +194,22 @@ impl WlrSink {
 
     fn time(&self) -> u32 {
         self.epoch.elapsed().as_millis() as u32
+    }
+}
+
+/// A pointer bound to a niri output is in the monitor's native orientation.
+/// Undo its transform so the pointer lands on the logical pixel shown on the phone.
+/// Keep the same fixed-point precision for positions and extents, even at the edges.
+fn pointer_coords(transform: Transform, x: u32, y: u32, w: u32, h: u32) -> (u32, u32, u32, u32) {
+    match transform {
+        Transform::_90 => (y, w - x, h, w),
+        Transform::_180 => (w - x, h - y, w, h),
+        Transform::_270 => (h - y, x, h, w),
+        Transform::Flipped => (w - x, y, w, h),
+        Transform::Flipped90 => (y, x, h, w),
+        Transform::Flipped180 => (x, h - y, w, h),
+        Transform::Flipped270 => (h - y, w - x, h, w),
+        _ => (x, y, w, h),
     }
 }
 
@@ -226,13 +248,18 @@ impl Sink for WlrSink {
         let rx = (x - sx as f64).clamp(0.0, sw.saturating_sub(1) as f64);
         let ry = (y - sy as f64).clamp(0.0, sh.saturating_sub(1) as f64);
         // Sub-pixel precision: extents ×16.
-        self.pointer.motion_absolute(
-            t,
+        let transform = match self.pinned {
+            Some(i) if self.niri => self.state.outputs[i].transform,
+            _ => Transform::Normal,
+        };
+        let (px, py, width, height) = pointer_coords(
+            transform,
             (rx * 16.0).round() as u32,
             (ry * 16.0).round() as u32,
             sw * 16,
             sh * 16,
         );
+        self.pointer.motion_absolute(t, px, py, width, height);
         self.pointer.frame();
     }
 
@@ -416,8 +443,18 @@ impl Dispatch<WlOutput, usize> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let (wl_output::Event::Name { name }, Some(o)) = (ev, state.outputs.get_mut(*idx)) {
-            o.name = Some(name);
+        let Some(o) = state.outputs.get_mut(*idx) else {
+            return;
+        };
+        match ev {
+            wl_output::Event::Name { name } => o.name = Some(name),
+            wl_output::Event::Geometry {
+                transform: WEnum::Value(transform),
+                ..
+            } => {
+                o.transform = transform;
+            }
+            _ => {}
         }
     }
 }
@@ -437,3 +474,31 @@ ignore_events!(
     ZwpVirtualKeyboardManagerV1,
     ZwpVirtualKeyboardV1
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wl_output::Transform::*;
+
+    #[test]
+    fn pinned_niri_pointer_matches_the_displayed_orientation() {
+        // The phone reports a point on the displayed 1280 × 800 image. A pinned
+        // pointer on niri is mapped through the output transform a second time.
+        for (transform, expected) in [
+            (Normal, (200, 100, 1280, 800)),
+            (_90, (100, 1080, 800, 1280)),
+            (_180, (1080, 700, 1280, 800)),
+            (_270, (700, 200, 800, 1280)),
+            (Flipped, (1080, 100, 1280, 800)),
+            (Flipped90, (100, 200, 800, 1280)),
+            (Flipped180, (200, 700, 1280, 800)),
+            (Flipped270, (700, 1080, 800, 1280)),
+        ] {
+            assert_eq!(
+                pointer_coords(transform, 200, 100, 1280, 800),
+                expected,
+                "{transform:?}"
+            );
+        }
+    }
+}
