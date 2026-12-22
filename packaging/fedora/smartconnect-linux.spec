@@ -31,6 +31,9 @@ Requires:       libnice-gstreamer1
 Requires:       gtk4
 Requires:       libadwaita
 Requires:       hicolor-icon-theme
+Requires:       python3
+Requires:       jq
+Requires:       procps-ng
 
 Recommends:     wl-clipboard
 Recommends:     avahi-tools
@@ -38,6 +41,8 @@ Recommends:     bluez
 Recommends:     NetworkManager
 Recommends:     fuse3
 Recommends:     pipewire-gstreamer
+Recommends:     xdg-utils
+Recommends:     nmap-ncat
 
 %description
 Unofficial Linux peer for Motorola phones running the unmodified Smart Connect
@@ -76,7 +81,8 @@ install -Dm644 "%{src_dir}/packaging/dev.smartconnect.Linux.svg" \
   "%{buildroot}%{_datadir}/icons/hicolor/scalable/apps/dev.smartconnect.Linux.svg"
 
 install -Dm644 "%{src_dir}/packaging/README.md" "%{buildroot}%{_docdir}/%{name}/README.md"
-install -Dm644 "%{src_dir}/LICENSE" "%{buildroot}%{_licensedir}/%{name}/LICENSE"
+install -Dm644 "%{src_dir}/LICENSE-MIT" "%{buildroot}%{_licensedir}/%{name}/LICENSE-MIT"
+install -Dm644 "%{src_dir}/LICENSE-APACHE" "%{buildroot}%{_licensedir}/%{name}/LICENSE-APACHE"
 
 plugin="%{buildroot}%{_datadir}/%{name}/noctalia-plugin/smart-connect"
 (
@@ -94,8 +100,9 @@ echo "  smartconnectd pair"
 echo "Noctalia plugin copy: /usr/share/%{name}/noctalia-plugin/smart-connect"
 
 %files
-%license LICENSE
-%doc README.md
+%license %{_licensedir}/%{name}/LICENSE-MIT
+%license %{_licensedir}/%{name}/LICENSE-APACHE
+%doc %{_docdir}/%{name}/README.md
 %{_bindir}/smartconnectd
 %{_bindir}/smartconnect-mirror
 %{_bindir}/smartconnect-crosscontrol

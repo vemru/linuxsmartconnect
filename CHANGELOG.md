@@ -10,7 +10,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The
 
 ### Added
 
-- Build and publish native x86-64 release packages for Arch Linux (`.pkg.tar.zst`), Fedora 44 (`.rpm`), and Debian 13 / Ubuntu 25.04+ (`.deb`) alongside the AppImage, each smoke-tested in a clean container and covered by `SHA256SUMS` and provenance attestation.
+- Build and publish native x86-64 release packages for Arch Linux (`.pkg.tar.zst`), Fedora 44 (`.rpm`), and Debian 13 (`.deb`) alongside the AppImage, each smoke-tested in a clean container and covered by `SHA256SUMS` and provenance attestation.
+
+### Fixed
+
+- Honor `files.shareReadOnly` (and `files.shareHidden`) when `smartconnect-share` starts `smartconnect-files serve`, default safely to `--read-only` if `gui.json` cannot be parsed, and fix filename collision suffixes so repeated identical basenames never overwrite earlier files.
 
 ## [0.5.0] - 2026-12-23
 

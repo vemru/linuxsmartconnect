@@ -1,12 +1,11 @@
 # Releasing smartconnect-linux
 
 GitHub Actions builds four x86-64 release targets from the chosen commit
-(AppImage, Arch Linux `.pkg.tar.zst`, Fedora 44 `.rpm`, and Debian 13 `.deb`
-for Debian 13 / Ubuntu 25.04+), runs the locked Rust checks, smoke-tests each
-package in a clean container or isolated home, and verifies the release assets.
-The version must match across all workspace packages, the Arch PKGBUILD and a
-dated section of [CHANGELOG.md](../CHANGELOG.md). That section becomes the
-GitHub Release body.
+(AppImage, Arch Linux `.pkg.tar.zst`, Fedora 44 `.rpm`, and Debian 13 `.deb`),
+runs the locked Rust checks, smoke-tests each package in a clean container or
+isolated home, and verifies the release assets. The version must match across
+all workspace packages, the Arch PKGBUILD and a dated section of
+[CHANGELOG.md](../CHANGELOG.md). That section becomes the GitHub Release body.
 
 ## First-time repository setup
 
@@ -31,7 +30,7 @@ gh workflow run release.yml --ref master
 gh run list --workflow release.yml --event workflow_dispatch --limit 5
 # Copy the desired run ID from that list.
 gh run watch RUN_ID --exit-status
-gh run download RUN_ID -n appimage-x86-64 -D rehearsal
+gh run download RUN_ID -n release-assets -D rehearsal
 (cd rehearsal && sha256sum --strict --check SHA256SUMS)
 ```
 
@@ -73,8 +72,9 @@ changelog. In the Arch package use the corresponding `X.Y.Zalpha.N`,
 `X.Y.Zbeta.N` or `X.Y.Zrc.N`. A new stable build follows a prerelease in
 the Arch package's version order.
 
-GitHub publishes the draft after the expected AppImage, its `.zsync` and
-`SHA256SUMS` all match the build. On interrupted uploads, rerun the failed
-publish job so it can reuse the original workflow artifact. If a draft contains
-different bytes or an incomplete uploaded asset, inspect that draft before
-retrying. Published assets are never overwritten by the workflow.
+GitHub publishes the draft after the AppImage, its `.zsync`, the Arch
+`.pkg.tar.zst`, Fedora 44 `.rpm`, Debian 13 `.deb`, and `SHA256SUMS` all match
+the build. On interrupted uploads, rerun the failed publish job so it can reuse
+the original workflow artifact. If a draft contains different bytes or an
+incomplete uploaded asset, inspect that draft before retrying. Published assets
+are never overwritten by the workflow.

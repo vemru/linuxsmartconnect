@@ -1,10 +1,12 @@
 #!/bin/sh
 # Builds the Debian 13 (trixie) .deb package inside a debian:trixie container.
 # Debian 13 ships GTK 4.18, libadwaita 1.7, and GStreamer 1.26, but rustc 1.85 (< 1.96),
-# so stable Rust is installed via rustup for the build.
+# so a checksum-verified rustup installer builds as an unprivileged user.
 # Inputs: checkout at /src (read-only), caches at /cache, output to /out.
 set -eu
 
+RUSTUP_VERSION=1.29.4
+RUSTUP_SHA256=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
 BINS="smartconnectd smartconnect-mirror smartconnect-crosscontrol smartconnect-display smartconnect-webcam smartconnect-files smartconnect-fex smartconnect-gui"
 
 echo "==> Packages"
@@ -16,35 +18,51 @@ apt-get -y -qq install \
 	libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev \
 	libgtk-4-dev libadwaita-1-dev >/dev/null
 
-echo "==> Rust (rustup stable)"
-export CARGO_HOME=/cache/cargo RUSTUP_HOME=/cache/rustup CARGO_TARGET_DIR=/cache/target
-if [ ! -x "$CARGO_HOME/bin/rustup" ]; then
-	mkdir -p "$CARGO_HOME" "$RUSTUP_HOME"
-	curl -fsSL https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable
-fi
-export PATH="$CARGO_HOME/bin:$PATH"
-rustup update stable >/dev/null 2>&1 || :
-rustc --version
-cargo --version
+id builder >/dev/null 2>&1 || useradd -m -s /bin/bash builder
 
 echo "==> Staging checkout"
-rm -rf /build && mkdir -p /build
+rm -rf /build && mkdir -p /build /cache/cargo /cache/rustup /cache/target /out
 (cd /src && tar --exclude=./target --exclude=./dist --exclude=./.notes --exclude='*/target' \
 	--exclude=./.git --exclude=./noctalia-plugin/smart-connect/settings.json -cf - .) | tar -xf - -C /build
-cd /build
+chown -R builder:builder /build /cache /out
+
+echo "==> Rust (rustup ${RUSTUP_VERSION}, SHA-256 verified, unprivileged)"
+su - builder -c "
+  set -eu
+  export CARGO_HOME=/cache/cargo RUSTUP_HOME=/cache/rustup
+  if [ ! -x \"\$CARGO_HOME/bin/rustup\" ]; then
+    tmp_init=\$(mktemp)
+    trap 'rm -f \"\$tmp_init\"' EXIT
+    curl -fsSL -o \"\$tmp_init\" 'https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init'
+    printf '%s  %s\n' '${RUSTUP_SHA256}' \"\$tmp_init\" | sha256sum --check
+    chmod 755 \"\$tmp_init\"
+    \"\$tmp_init\" -y --no-modify-path --profile minimal --default-toolchain stable
+  fi
+  export PATH=\"\$CARGO_HOME/bin:\$PATH\"
+  rustup update stable
+  rustc --version
+  cargo --version
+"
 
 version=$(awk -F'"' '/^version/ {print $2; exit}' /build/Cargo.toml)
 deb_version=$(printf '%s' "$version" | sed 's/-/~/')
 out_name="smartconnect-linux_${version}-1_amd64.deb"
 
-echo "==> Building workspace"
-cargo build --release --workspace --locked
+echo "==> Building workspace (unprivileged)"
+# shellcheck disable=SC2016  # expand variables inside the builder shell, not here
+su - builder -c '
+  set -eu
+  export CARGO_HOME=/cache/cargo RUSTUP_HOME=/cache/rustup CARGO_TARGET_DIR=/cache/target
+  export PATH="$CARGO_HOME/bin:$PATH"
+  cd /build
+  cargo build --release --workspace --locked
+'
 
 echo "==> Staging .deb tree"
 stage=/tmp/deb-stage
 rm -rf "$stage" && mkdir -p "$stage/DEBIAN"
 for b in $BINS; do
-	install -Dm755 "$CARGO_TARGET_DIR/release/$b" "$stage/usr/bin/$b"
+	install -Dm755 "/cache/target/release/$b" "$stage/usr/bin/$b"
 done
 install -Dm755 /build/packaging/smartconnect-share "$stage/usr/bin/smartconnect-share"
 install -Dm755 /build/packaging/smartconnect-send "$stage/usr/bin/smartconnect-send"
@@ -67,7 +85,13 @@ sed -i 's|^Exec=smartconnect-display$|Exec=/usr/bin/smartconnect-display|' \
 install -Dm644 /build/packaging/dev.smartconnect.Linux.svg \
 	"$stage/usr/share/icons/hicolor/scalable/apps/dev.smartconnect.Linux.svg"
 install -Dm644 /build/packaging/README.md "$stage/usr/share/doc/smartconnect-linux/README.md"
-install -Dm644 /build/LICENSE "$stage/usr/share/doc/smartconnect-linux/copyright"
+install -Dm644 /build/LICENSE-MIT "$stage/usr/share/doc/smartconnect-linux/LICENSE-MIT"
+install -Dm644 /build/LICENSE-APACHE "$stage/usr/share/doc/smartconnect-linux/LICENSE-APACHE"
+{
+	printf 'smartconnect-linux is dual-licensed under MIT OR Apache-2.0.\n'
+	printf 'See LICENSE-MIT and LICENSE-APACHE in this directory.\n'
+} >"$stage/usr/share/doc/smartconnect-linux/copyright"
+chmod 644 "$stage/usr/share/doc/smartconnect-linux/copyright"
 
 plugin="$stage/usr/share/smartconnect-linux/noctalia-plugin/smart-connect"
 (
@@ -109,12 +133,12 @@ Architecture: amd64
 Installed-Size: ${installed_size}
 Maintainer: smartconnect-linux contributors <noreply@github.com>
 Homepage: https://github.com/vemru/linuxsmartconnect
-Depends: ${shlib_deps}, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-nice, hicolor-icon-theme
-Recommends: avahi-daemon, avahi-utils, bluez, wl-clipboard, network-manager, fuse3, gstreamer1.0-gl, gstreamer1.0-libav, gstreamer1.0-pipewire
+Depends: ${shlib_deps}, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-nice, hicolor-icon-theme, python3, jq, procps
+Recommends: avahi-daemon, avahi-utils, bluez, wl-clipboard, network-manager, fuse3, gstreamer1.0-gl, gstreamer1.0-libav, gstreamer1.0-pipewire, gstreamer1.0-plugins-ugly, xdg-utils, netcat-openbsd
 Description: Unofficial Linux peer for the Motorola Smart Connect phone app
  Pairing, notifications, clipboard sync, SMS, screen mirroring, app streaming,
  Cross Control, phone as display/webcam, and file sharing for Motorola phones.
- Built for Debian 13 (trixie) and Ubuntu 25.04+.
+ Built and smoke-tested on Debian 13 (trixie).
 EOF
 
 cat >"$stage/DEBIAN/postinst" <<'EOF'
@@ -129,7 +153,6 @@ fi
 EOF
 chmod 755 "$stage/DEBIAN/postinst"
 
-mkdir -p /out
 dpkg-deb --root-owner-group --build "$stage" "/out/$out_name"
 chown -R "${HOST_UID:-0}:${HOST_GID:-0}" /out
 ls -la /out

@@ -17,6 +17,7 @@ rm -rf /build /tmp/rpmbuild && mkdir -p /build /cache/cargo /cache/target /tmp/r
 
 version=$(awk -F'"' '/^version/ {print $2; exit}' /build/Cargo.toml)
 pkg_version=$(printf '%s' "$version" | sed 's/-/~/')
+built_name="smartconnect-linux-${pkg_version}-1.fc44.x86_64.rpm"
 out_name="smartconnect-linux-${version}-1.fc44.x86_64.rpm"
 
 echo "==> Building RPM ($out_name)"
@@ -29,9 +30,15 @@ rpmbuild -bb \
 	--define "src_dir /build" \
 	/build/packaging/fedora/smartconnect-linux.spec
 
+rpm_file="/tmp/rpmbuild/RPMS/x86_64/$built_name"
+test -s "$rpm_file"
+rpm_meta=$(rpm -qp --qf '%{NAME} %{VERSION} %{ARCH}' "$rpm_file")
+test "$rpm_meta" = "smartconnect-linux $pkg_version x86_64" || {
+	echo "Unexpected RPM metadata: $rpm_meta" >&2
+	exit 1
+}
+
 mkdir -p /out
-rpm_file=$(find /tmp/rpmbuild/RPMS/x86_64 -maxdepth 1 -name 'smartconnect-linux-*.rpm' | head -n 1)
-test -n "$rpm_file"
 cp -f "$rpm_file" "/out/$out_name"
 chown -R "${HOST_UID:-0}:${HOST_GID:-0}" /out
 ls -la /out

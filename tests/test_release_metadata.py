@@ -47,16 +47,22 @@ class ReleaseMetadataTests(unittest.TestCase):
                 release.verify_pkgver(bad, "1.2.3rc.1")
 
     def test_expected_assets(self):
-        self.assertEqual(
-            release.expected_assets("1.2.3-rc.2"),
-            (
-                "Smart_Connect-1.2.3-rc.2-anylinux-x86_64.AppImage",
-                "Smart_Connect-1.2.3-rc.2-anylinux-x86_64.AppImage.zsync",
-                "smartconnect-linux-1.2.3rc.2-1-x86_64.pkg.tar.zst",
-                "smartconnect-linux-1.2.3-rc.2-1.fc44.x86_64.rpm",
-                "smartconnect-linux_1.2.3-rc.2-1_amd64.deb",
-            ),
-        )
+        for ver, arch_ver in (
+            ("1.2.3-alpha.1", "1.2.3alpha.1"),
+            ("1.2.3-beta.4", "1.2.3beta.4"),
+            ("1.2.3-rc.2", "1.2.3rc.2"),
+        ):
+            with self.subTest(ver=ver):
+                self.assertEqual(
+                    release.expected_assets(ver),
+                    (
+                        f"Smart_Connect-{ver}-anylinux-x86_64.AppImage",
+                        f"Smart_Connect-{ver}-anylinux-x86_64.AppImage.zsync",
+                        f"smartconnect-linux-{arch_ver}-1-x86_64.pkg.tar.zst",
+                        f"smartconnect-linux-{ver}-1.fc44.x86_64.rpm",
+                        f"smartconnect-linux_{ver}-1_amd64.deb",
+                    ),
+                )
 
     def test_latest_comparison(self):
         self.assertFalse(release.may_be_latest("v1.2.3-rc.2", []))
