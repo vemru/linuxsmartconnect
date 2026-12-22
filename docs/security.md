@@ -292,8 +292,8 @@ Both CI (`ci-ok`) and Release (`stage`) run a fail-closed Python proof gate
 
 **Limitations:**
 
-- **`ci-ok` is not currently required by branch protection on `master`.** Until configured in
-  repository settings, merges are not technically blocked by `ci-ok`.
+- Branch protection on `master` requires `ci-ok` alongside the existing GitHub Actions checks
+  (admin bypass unchanged).
 - A pull request that modifies `.github/workflows/ci.yml` or `.github/scripts/verify_proof.py` runs
   its own workflow/script definition; branch protection and human review remain necessary.
 - Required job and step names are coupled to the workflow YAML; renaming one fails closed until

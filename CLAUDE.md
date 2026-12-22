@@ -44,4 +44,5 @@ When reporting CI or release results, cite the commit SHA(s) (both PR `head_sha`
 `GITHUB_SHA` for PR runs), the exact run/attempt URL, the route or mode (`docs-only`, `full`,
 `rehearsal`, or `tag-release`), and the summary pass/fail table. Never paste raw logs or secrets,
 and never treat local-only, skipped, failed, incomplete, or stale-attempt runs as proof for code
-or release gates. Note that `ci-ok` is not currently required by branch protection on `master`.
+or release gates. Branch protection on `master` requires `ci-ok` alongside the existing GitHub
+Actions checks (admin bypass unchanged).

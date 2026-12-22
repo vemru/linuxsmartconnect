@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-23
+
 ### Added
 
 - Build and publish native x86-64 release packages for Arch Linux (`.pkg.tar.zst`), Fedora 44 (`.rpm`), and Debian 13 (`.deb`) alongside the AppImage, each smoke-tested in a clean container and covered by `SHA256SUMS` and provenance attestation.
@@ -15,6 +17,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The
 ### Fixed
 
 - Honor `files.shareReadOnly` (and `files.shareHidden`) when `smartconnect-share` starts `smartconnect-files serve`, default safely to `--read-only` if `gui.json` cannot be parsed, and fix filename collision suffixes so repeated identical basenames never overwrite earlier files.
+- Invoke the SHA-256-verified `rustup-init` installer under its expected filename in the Debian 13 container build.
+
+### Security
+
+- Gate CI (`ci-ok`) and Release (`stage`) on `.github/scripts/verify_proof.py`, verifying current run/attempt job results and commit SHAs against the GitHub Actions API with `GH_TOKEN` isolated to the fetch step.
+- Scan PR review context and AI outputs with a pinned, SHA-256-verified Gitleaks binary in `opencode.yml`, blocking detected leaks.
+- Confirm published release assets, digests, prerelease flags, and the remote tag in `publish_release.py` after editing a draft release.
 
 ## [0.5.0] - 2026-12-23
 
