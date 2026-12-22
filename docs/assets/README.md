@@ -4,12 +4,14 @@ This directory contains interface preview screenshots used across project docume
 
 ## Current Screenshot Inventory & Usage
 
-| File | Size (Raw) | Referenced In | Content Description |
-| :--- | :--- | :--- | :--- |
-| `main-page.png` | ~5.6 MB | [README.md](../../README.md#camera_flash-interface-preview) | Main overview: device status, battery level, mirror and webcam controls |
-| `apps-page.png` | ~5.6 MB | [README.md](../../README.md#camera_flash-interface-preview) | App streaming page: list of Android applications launchable on Linux |
-| `display-page.png` | ~5.6 MB | [README.md](../../README.md#camera_flash-interface-preview) | Cross Control & display streaming: edge traversal, mirror, extend monitor |
-| `files-page.png` | ~5.8 MB | [README.md](../../README.md#camera_flash-interface-preview) | Wireless storage: phone storage mount, PC folder share, status toggles |
+| File | Size | Dimensions | Referenced In | Content Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `main-page.png` | ~25 KB | 1000×760 | [README.md](../../README.md#camera_flash-interface-preview) | Phone overview: device status, battery level, quick actions, and notifications |
+| `apps-page.png` | ~36 KB | 1000×760 | [README.md](../../README.md#camera_flash-interface-preview) | App streaming page: generic AOSP/open-source Android apps launchable on Linux |
+| `display-page.png` | ~25 KB | 1000×760 | [README.md](../../README.md#camera_flash-interface-preview) | Cross Control & display streaming: mode cards and phone position diagram |
+| `files-page.png` | ~24 KB | 1000×760 | [README.md](../../README.md#camera_flash-interface-preview) | Wireless storage: phone storage mount, PC folder share, generic `/home/user/*` paths |
+| `timeline-page.png` | ~20 KB | 1000×760 | [README.md](../../README.md#camera_flash-interface-preview) | Activity timeline: searchable history of files, clipboard, notifications, and sessions |
+| `diagnostics-page.png` | ~22 KB | 1000×760 | [README.md](../../README.md#camera_flash-interface-preview) | Connection Doctor: sanitized system, firewall, and network health checks |
 
 ---
 

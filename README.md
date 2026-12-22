@@ -18,8 +18,8 @@
 
 <a name="camera_flash-interface-preview"></a>
 <p align="center">
-  <img src="docs/assets/main-page.png" width="47%" alt="Connected phone with battery status, mirroring and webcam controls">
-  <img src="docs/assets/apps-page.png" width="47%" alt="Android apps available to launch from the Linux desktop">
+  <img src="docs/assets/main-page.png" width="48%" alt="Phone overview with battery status, quick actions, and notifications">
+  <img src="docs/assets/apps-page.png" width="48%" alt="Android apps available to launch from the Linux desktop">
 </p>
 
 Smart Connect for Linux is an unofficial desktop companion for Motorola’s **Smart Connect** app.
@@ -38,7 +38,21 @@ root access, developer options, or an extra client.
 | [Move files](docs/usage.md#browsing-the-phones-files) | Browse phone storage in your file manager or share a Linux folder with the phone. |
 | [Stay in sync](docs/usage.md#notifications) | Read phone notifications on Linux and [copy text](docs/usage.md#clipboard) between devices. |
 
-[Display controls](docs/assets/display-page.png) · [File sharing controls](docs/assets/files-page.png) · [Full feature and compatibility matrix](docs/usage.md#feature-status-matrix)
+<details>
+<summary>More screenshots (Display, Files, Timeline, Diagnostics)</summary>
+
+<p align="center">
+  <img src="docs/assets/display-page.png" width="48%" alt="Cross Control modes and phone screen position editor">
+  <img src="docs/assets/files-page.png" width="48%" alt="Phone storage mount and PC folder sharing controls">
+</p>
+<p align="center">
+  <img src="docs/assets/timeline-page.png" width="48%" alt="Searchable activity timeline for files, clipboard, and notifications">
+  <img src="docs/assets/diagnostics-page.png" width="48%" alt="Connection Doctor showing system and network checks">
+</p>
+
+</details>
+
+[Full feature and compatibility matrix](docs/usage.md#feature-status-matrix)
 
 ## Installation
 
