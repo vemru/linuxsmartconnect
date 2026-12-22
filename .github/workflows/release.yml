@@ -35,7 +35,8 @@ jobs:
             }
           fi
           echo "sha=$commit" >> "$GITHUB_OUTPUT"
-      - run: python3 tests/test_release_metadata.py
+      - name: Test release metadata
+        run: python3 tests/test_release_metadata.py
       - name: Check release metadata
         id: metadata
         run: |
@@ -49,8 +50,57 @@ jobs:
     needs: metadata
     uses: ./.github/workflows/rust-checks.yml
 
+  secret-scan:
+    name: Secret Scanning (Gitleaks)
+    needs: metadata
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.metadata.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run Gitleaks
+        run: |
+          set -euo pipefail
+          command -v jq >/dev/null
+          tool_dir=$(mktemp -d)
+          trap 'rm -rf -- "$tool_dir"' EXIT
+          archive=gitleaks_8.30.1_linux_x64.tar.gz
+          curl --retry 3 -fsSL -o "$tool_dir/$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/$archive"
+          (cd "$tool_dir" && printf '%s  %s\n' \
+            551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb "$archive" | sha256sum --check)
+          tar -xzf "$tool_dir/$archive" -C "$tool_dir" gitleaks
+          "$tool_dir/gitleaks" git --log-opts=HEAD --redact=100
+          PATH="$tool_dir:$PATH" python3 tests/test_opencode_workflow.py
+
+  packaging-tests:
+    needs: metadata
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.metadata.outputs.commit }}
+          persist-credentials: false
+      - name: Check packaging scripts
+        run: |
+          shellcheck -x -P SCRIPTDIR packaging/*.sh packaging/appimage/*.sh packaging/{arch,fedora,debian}/build-in-container.sh packaging/smartconnect-{send,share}
+          shellcheck -s bash packaging/arch/{PKGBUILD,smartconnect-linux.install}
+      - name: Test smartconnect-share
+        run: bash tests/test_smartconnect_share.sh
+      - name: Test web-install
+        run: bash tests/test_web_install.sh
+      - name: Run Python unit tests
+        run: python3 -m unittest discover -s tests -p 'test_*.py'
+
   build-appimage:
-    needs: [metadata, quality]
+    needs: [metadata, quality, secret-scan, packaging-tests]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -60,7 +110,8 @@ jobs:
         with:
           ref: ${{ needs.metadata.outputs.commit }}
           persist-credentials: false
-      - run: bash tests/test_web_install.sh
+      - name: Test web-install
+        run: bash tests/test_web_install.sh
       - name: Build the x86-64 AppImage
         run: sh packaging/appimage/make-appimage.sh
       - name: Smoke-test and stage AppImage
@@ -80,7 +131,7 @@ jobs:
           compression-level: 0
 
   build-arch:
-    needs: [metadata, quality]
+    needs: [metadata, quality, secret-scan, packaging-tests]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -116,7 +167,12 @@ jobs:
               test "$pkg_ver" = "$expected_arch" || { echo "Expected $expected_arch, got $pkg_ver" >&2; exit 1; }
               for b in smartconnectd smartconnect-gui smartconnect-mirror smartconnect-crosscontrol smartconnect-display smartconnect-webcam smartconnect-files smartconnect-fex; do
                 test -x "/usr/bin/$b"
-                ! ldd "/usr/bin/$b" | grep -q "not found"
+                libs=$(ldd "/usr/bin/$b")
+                if [[ "$libs" == *"not found"* ]]; then
+                  echo "Missing shared library for /usr/bin/$b:" >&2
+                  printf "%s\n" "$libs" >&2
+                  exit 1
+                fi
               done
               smartconnectd --help | grep -q "Usage:"
               smartconnect-share --help | grep -q "Usage:"
@@ -137,7 +193,7 @@ jobs:
           compression-level: 0
 
   build-fedora:
-    needs: [metadata, quality]
+    needs: [metadata, quality, secret-scan, packaging-tests]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -172,7 +228,12 @@ jobs:
               test "$pkg_ver" = "$expected_ver" || { echo "Expected $expected_ver, got $pkg_ver" >&2; exit 1; }
               for b in smartconnectd smartconnect-gui smartconnect-mirror smartconnect-crosscontrol smartconnect-display smartconnect-webcam smartconnect-files smartconnect-fex; do
                 test -x "/usr/bin/$b"
-                ! ldd "/usr/bin/$b" | grep -q "not found"
+                libs=$(ldd "/usr/bin/$b")
+                if [[ "$libs" == *"not found"* ]]; then
+                  echo "Missing shared library for /usr/bin/$b:" >&2
+                  printf "%s\n" "$libs" >&2
+                  exit 1
+                fi
               done
               smartconnectd --help | grep -q "Usage:"
               smartconnect-share --help | grep -q "Usage:"
@@ -193,7 +254,7 @@ jobs:
           compression-level: 0
 
   build-debian:
-    needs: [metadata, quality]
+    needs: [metadata, quality, secret-scan, packaging-tests]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -230,7 +291,12 @@ jobs:
               test "$pkg_ver" = "$expected_ver" || { echo "Expected $expected_ver, got $pkg_ver" >&2; exit 1; }
               for b in smartconnectd smartconnect-gui smartconnect-mirror smartconnect-crosscontrol smartconnect-display smartconnect-webcam smartconnect-files smartconnect-fex; do
                 test -x "/usr/bin/$b"
-                ! ldd "/usr/bin/$b" | grep -q "not found"
+                libs=$(ldd "/usr/bin/$b")
+                if [[ "$libs" == *"not found"* ]]; then
+                  echo "Missing shared library for /usr/bin/$b:" >&2
+                  printf "%s\n" "$libs" >&2
+                  exit 1
+                fi
               done
               smartconnectd --help | grep -q "Usage:"
               smartconnect-share --help | grep -q "Usage:"
@@ -251,19 +317,49 @@ jobs:
           compression-level: 0
 
   stage:
-    needs: [metadata, build-appimage, build-arch, build-fedora, build-debian]
+    needs: [metadata, quality, secret-scan, packaging-tests, build-appimage, build-arch, build-fedora, build-debian]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
     env:
       ASSET: ${{ needs.metadata.outputs.asset }}
       ARCH_PKG: ${{ needs.metadata.outputs.arch_pkg }}
       RPM_PKG: ${{ needs.metadata.outputs.rpm_pkg }}
       DEB_PKG: ${{ needs.metadata.outputs.deb_pkg }}
+      VERIFIED_COMMIT: ${{ needs.metadata.outputs.commit }}
     steps:
+      - name: Fetch current run and job proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          proof_dir="$RUNNER_TEMP/release-proof"
+          mkdir -p "$proof_dir"
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            > "$proof_dir/run.json"
+          gh api --paginate --slurp \
+            "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100" \
+            > "$proof_dir/jobs.json"
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.metadata.outputs.commit }}
           persist-credentials: false
+      - name: Verify GitHub Actions job and step proof
+        run: |
+          proof_dir="$RUNNER_TEMP/release-proof"
+          python3 .github/scripts/verify_proof.py release \
+            --run-json "$proof_dir/run.json" \
+            --jobs-json "$proof_dir/jobs.json" \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --expected-head-sha "$GITHUB_SHA" \
+            --context-sha "$GITHUB_SHA" \
+            --verified-commit "$VERIFIED_COMMIT" \
+            --event "$GITHUB_EVENT_NAME" \
+            --summary "$GITHUB_STEP_SUMMARY"
       - uses: actions/download-artifact@v8
         with:
           name: pkg-appimage

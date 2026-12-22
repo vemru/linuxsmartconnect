@@ -269,6 +269,40 @@ Fixed:
 - **Leaked `key.pem` or `paired.json`:** create a new identity (see
   [Starting over](troubleshooting.md#starting-over)) and pair again.
 
+## CI proof-of-work and limitations
+
+Both CI (`ci-ok`) and Release (`stage`) run a fail-closed Python proof gate
+(`.github/scripts/verify_proof.py`) against the current GitHub Actions run and attempt jobs API
+(`actions: read`).
+
+- **Token isolation:** `GH_TOKEN` is scoped to a separate `gh api` fetch step that writes `run.json`
+  and paginated `jobs.json` into `$RUNNER_TEMP`; the checkout and Python verifier never receive it.
+- **Required jobs and steps:** The verifier requires `completed/success` for the expected run ID,
+  run attempt, repository, event, and commit SHA across Rust checks (formatting, Clippy, tests,
+  `cargo-deny`), Gitleaks secret scanning, packaging/Python/shell tests, and smoke tests.
+- **PR `head_sha` vs merge SHA:** On `pull_request` events, GitHub Actions reports the PR head
+  commit as `head_sha` while `GITHUB_SHA` is the synthetic merge commit; the gate validates
+  `head_sha` and records both. Outside `pull_request`, both SHAs must match.
+- **Docs-only and rehearsal:** Docs-only CI delegates skip verification to `ci-ok`'s `needs` checks
+  and rejects unexpected non-skipped code/packaging/smoke jobs if present. Release `stage`
+  distinguishes `workflow_dispatch` rehearsals (artifacts only, no provenance or publish) from tag
+  pushes.
+- **No raw logs:** Step summaries include only commit SHAs, the canonical run/attempt link, and a
+  compact status table.
+
+**Limitations:**
+
+- **`ci-ok` is not currently required by branch protection on `master`.** Until configured in
+  repository settings, merges are not technically blocked by `ci-ok`.
+- A pull request that modifies `.github/workflows/ci.yml` or `.github/scripts/verify_proof.py` runs
+  its own workflow/script definition; branch protection and human review remain necessary.
+- Required job and step names are coupled to the workflow YAML; renaming one fails closed until
+  `verify_proof.py` is updated.
+- Gitleaks uses exact fingerprints in `.gitleaksignore` for confirmed historical synthetic test
+  placeholders and cannot detect every semantic secret or runtime data leak.
+- Hardware, live-desktop, D-Bus, audio, and FUSE tests remain ignored in headless CI; green CI proof
+  is not hardware verification.
+
 ## Reporting a vulnerability
 
 Please don't open a public issue for security problems. Use GitHub's private vulnerability

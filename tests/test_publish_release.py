@@ -64,21 +64,31 @@ class PublishTests(unittest.TestCase):
                         draft["assets"].append({
                             "name": path.name, "state": "uploaded", "digest": publish.file_digest(path),
                         })
+                if args[:2] == ("release", "edit"):
+                    draft["draft"] = "--draft=false" not in args
+                    draft["prerelease"] = "--prerelease=true" in args
+                    return b"https://example.invalid/releases/v1.2.3\n"
                 return b""
 
             argv = ["test", "owner/repo", "v1.2.3", "verified", d]
+            stdout = io.StringIO()
             with patch.object(sys, "argv", argv), patch.object(publish, "gh", gh):
                 if mismatch:
                     with self.assertRaises(ValueError):
                         publish.main()
                     self.assertTrue(all(cmd[0] == "api" for cmd in commands))
                     return
-                with contextlib.redirect_stdout(io.StringIO()):
+                with contextlib.redirect_stdout(stdout):
                     publish.main()
             upload, edit = [cmd for cmd in commands if cmd[0] == "release"]
             self.assertEqual([Path(arg).name for arg in upload[3:-2]], self.assets[1:])
             self.assertIn("--latest=false", edit)
             self.assertIn(str(directory / "release-notes.md"), edit)
+            edit_index = next(i for i, cmd in enumerate(commands) if cmd[:2] == ("release", "edit"))
+            post_api = [cmd[-1] for cmd in commands[edit_index + 1:] if cmd[0] == "api"]
+            self.assertIn("repos/owner/repo/releases?per_page=100", post_api)
+            self.assertIn("repos/owner/repo/git/ref/tags/v1.2.3", post_api)
+            self.assertEqual(stdout.getvalue().strip(), "https://example.invalid/releases/v1.2.3")
 
     def test_create_fresh_draft_and_publish(self):
         with tempfile.TemporaryDirectory() as d:
@@ -105,16 +115,26 @@ class PublishTests(unittest.TestCase):
                         state["release"]["assets"].append({
                             "name": path.name, "state": "uploaded", "digest": publish.file_digest(path),
                         })
+                if args[:2] == ("release", "edit"):
+                    state["release"]["draft"] = "--draft=false" not in args
+                    state["release"]["prerelease"] = "--prerelease=true" in args
+                    return b"https://example.invalid/releases/v1.2.3\n"
                 return b""
 
+            stdout = io.StringIO()
             with patch.object(sys, "argv", ["test", "owner/repo", "v1.2.3", "verified", d]), \
                     patch.object(publish, "gh", gh), \
-                    contextlib.redirect_stdout(io.StringIO()):
+                    contextlib.redirect_stdout(stdout):
                 publish.main()
             ops = [cmd[:2] for cmd in commands if cmd[0] == "release"]
             self.assertEqual(ops, [("release", "create"), ("release", "upload"), ("release", "edit")])
             edit = [cmd for cmd in commands if cmd[:2] == ("release", "edit")][0]
             self.assertIn("--latest=true", edit)
+            edit_index = commands.index(edit)
+            post_api = [cmd[-1] for cmd in commands[edit_index + 1:] if cmd[0] == "api"]
+            self.assertIn("repos/owner/repo/releases?per_page=100", post_api)
+            self.assertIn("repos/owner/repo/git/ref/tags/v1.2.3", post_api)
+            self.assertEqual(stdout.getvalue().strip(), "https://example.invalid/releases/v1.2.3")
 
     def test_already_published_matching_release_is_noop(self):
         with tempfile.TemporaryDirectory() as d:
@@ -195,15 +215,159 @@ class PublishTests(unittest.TestCase):
                         state["release"]["assets"].append({
                             "name": path.name, "state": "uploaded", "digest": publish.file_digest(path),
                         })
+                if args[:2] == ("release", "edit"):
+                    state["release"]["draft"] = "--draft=false" not in args
+                    state["release"]["prerelease"] = "--prerelease=true" in args
+                    return b"https://example.invalid/releases/v1.2.3-rc.1\n"
                 return b""
 
+            stdout = io.StringIO()
             with patch.object(sys, "argv", ["test", "owner/repo", "v1.2.3-rc.1", "verified", d]), \
                     patch.object(publish, "gh", gh), \
-                    contextlib.redirect_stdout(io.StringIO()):
+                    contextlib.redirect_stdout(stdout):
                 publish.main()
             edit = [cmd for cmd in commands if cmd[:2] == ("release", "edit")][0]
             self.assertIn("--prerelease=true", edit)
             self.assertIn("--latest=false", edit)
+            edit_index = commands.index(edit)
+            post_api = [cmd[-1] for cmd in commands[edit_index + 1:] if cmd[0] == "api"]
+            self.assertIn("repos/owner/repo/releases?per_page=100", post_api)
+            self.assertIn("repos/owner/repo/git/ref/tags/v1.2.3-rc.1", post_api)
+            self.assertEqual(stdout.getvalue().strip(), "https://example.invalid/releases/v1.2.3-rc.1")
+
+    def test_fail_on_fake_edit_success(self):
+        cases = [
+            "missing",
+            "stale_draft",
+            "missing_draft_field",
+            "wrong_prerelease",
+            "missing_prerelease_field",
+            "missing_asset",
+            "missing_digest_key",
+            "none_digest",
+            "empty_digest",
+            "wrong_digest",
+            "not_uploaded",
+            "duplicate_release",
+            "moved_tag_commit",
+        ]
+        for case in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as d:
+                directory = Path(d)
+                for name in self.assets + ["release-notes.md"]:
+                    (directory / name).write_text(name)
+                valid_assets = [
+                    {"name": name, "state": "uploaded", "digest": publish.file_digest(directory / name)}
+                    for name in self.assets
+                ]
+                state = {
+                    "release": {"tag_name": "v1.2.3", "draft": True, "prerelease": False, "assets": valid_assets},
+                    "edited": False,
+                }
+
+                def post_edit_releases():
+                    release = {
+                        "tag_name": "v1.2.3", "draft": False, "prerelease": False,
+                        "assets": [dict(item) for item in valid_assets],
+                    }
+                    if case == "missing":
+                        return []
+                    if case == "stale_draft":
+                        release["draft"] = True
+                    elif case == "missing_draft_field":
+                        del release["draft"]
+                    elif case == "wrong_prerelease":
+                        release["prerelease"] = True
+                    elif case == "missing_prerelease_field":
+                        del release["prerelease"]
+                    elif case == "missing_asset":
+                        release["assets"].pop()
+                    elif case == "missing_digest_key":
+                        del release["assets"][0]["digest"]
+                    elif case == "none_digest":
+                        release["assets"][0]["digest"] = None
+                    elif case == "empty_digest":
+                        release["assets"][0]["digest"] = ""
+                    elif case == "wrong_digest":
+                        release["assets"][0]["digest"] = "sha256:00"
+                    elif case == "not_uploaded":
+                        release["assets"][0]["state"] = "starter"
+                    elif case == "duplicate_release":
+                        return [release, dict(release)]
+                    return [release]
+
+                commands = []
+
+                def gh(*args):
+                    commands.append(args)
+                    if args[0] == "api":
+                        if args[-1].endswith("git/ref/tags/v1.2.3"):
+                            sha = "other" if (state["edited"] and case == "moved_tag_commit") else "verified"
+                            return json.dumps({"object": {"type": "commit", "sha": sha}}).encode()
+                        items = post_edit_releases() if state["edited"] else [state["release"]]
+                        return json.dumps([items]).encode()
+                    if args[:2] == ("release", "edit"):
+                        state["edited"] = True
+                        return b"https://example.invalid/releases/v1.2.3\n"
+                    raise AssertionError(f"Unexpected gh call: {args}")
+
+                stdout = io.StringIO()
+                with patch.object(sys, "argv", ["test", "owner/repo", "v1.2.3", "verified", d]), \
+                        patch.object(publish, "gh", gh), \
+                        contextlib.redirect_stdout(stdout):
+                    with self.assertRaises(ValueError):
+                        publish.main()
+                self.assertTrue(state["edited"])
+                self.assertEqual(stdout.getvalue(), "")
+                edit_index = next(i for i, cmd in enumerate(commands) if cmd[:2] == ("release", "edit"))
+                post_api = [cmd[-1] for cmd in commands[edit_index + 1:] if cmd[0] == "api"]
+                self.assertIn("repos/owner/repo/releases?per_page=100", post_api)
+                if case == "moved_tag_commit":
+                    self.assertIn("repos/owner/repo/git/ref/tags/v1.2.3", post_api)
+
+    def test_fail_on_fake_prerelease_edit_success(self):
+        pre_assets = [
+            "Smart_Connect-1.2.3-rc.1-anylinux-x86_64.AppImage",
+            "Smart_Connect-1.2.3-rc.1-anylinux-x86_64.AppImage.zsync",
+            "smartconnect-linux-1.2.3rc.1-1-x86_64.pkg.tar.zst",
+            "smartconnect-linux-1.2.3-rc.1-1.fc44.x86_64.rpm",
+            "smartconnect-linux_1.2.3-rc.1-1_amd64.deb",
+            "SHA256SUMS",
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            directory = Path(d)
+            for name in pre_assets + ["release-notes.md"]:
+                (directory / name).write_text(name)
+            valid_assets = [
+                {"name": name, "state": "uploaded", "digest": publish.file_digest(directory / name)}
+                for name in pre_assets
+            ]
+            state = {"edited": False}
+
+            def gh(*args):
+                if args[0] == "api":
+                    if args[-1].endswith("git/ref/tags/v1.2.3-rc.1"):
+                        return b'{"object":{"type":"commit","sha":"verified"}}'
+                    release = {
+                        "tag_name": "v1.2.3-rc.1",
+                        "draft": not state["edited"],
+                        "prerelease": not state["edited"],
+                        "assets": valid_assets,
+                    }
+                    return json.dumps([[release]]).encode()
+                if args[:2] == ("release", "edit"):
+                    state["edited"] = True
+                    return b"https://example.invalid/releases/v1.2.3-rc.1\n"
+                raise AssertionError(f"Unexpected gh call: {args}")
+
+            stdout = io.StringIO()
+            with patch.object(sys, "argv", ["test", "owner/repo", "v1.2.3-rc.1", "verified", d]), \
+                    patch.object(publish, "gh", gh), \
+                    contextlib.redirect_stdout(stdout):
+                with self.assertRaises(ValueError):
+                    publish.main()
+            self.assertTrue(state["edited"])
+            self.assertEqual(stdout.getvalue(), "")
 
 
 if __name__ == "__main__":

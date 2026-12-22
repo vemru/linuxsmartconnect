@@ -2,10 +2,17 @@
 
 GitHub Actions builds four x86-64 release targets from the chosen commit
 (AppImage, Arch Linux `.pkg.tar.zst`, Fedora 44 `.rpm`, and Debian 13 `.deb`),
-runs the locked Rust checks, smoke-tests each package in a clean container or
-isolated home, and verifies the release assets. The version must match across
-all workspace packages, the Arch PKGBUILD and a dated section of
-[CHANGELOG.md](../CHANGELOG.md). That section becomes the GitHub Release body.
+runs the locked Rust checks, Gitleaks secret scanning, packaging/Python/shell
+tests, smoke-tests each package in a clean container or isolated home (explicitly
+checking `ldd` output for `not found`), and runs `.github/scripts/verify_proof.py`
+in `stage` against the current run/attempt jobs API before staging release
+assets. The version must match across all workspace packages, the Arch PKGBUILD
+and a dated section of [CHANGELOG.md](../CHANGELOG.md). That section becomes the
+GitHub Release body.
+
+Note: `ci-ok` is not currently required by branch protection on `master`;
+verify branch protection settings separately before relying on automated
+merge gating.
 
 ## First-time repository setup
 
