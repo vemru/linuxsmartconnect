@@ -309,7 +309,7 @@ sequenceDiagram
   PC-->>Ph: cmd=2007 {port, nfsport}   (within 3 s, or the phone unmounts)
 ```
 
-**Implementation (OBSERVED in our code).** The NFS server is `nfs3_server` 0.11 driven over our own
+**Implementation (OBSERVED in our code).** The NFS server is `nfs3_server` 0.12 driven over our own
 TLS stream (`process_socket` fed a `tokio_rustls::server::TlsStream`); a local-directory read-only
 VFS (`files/src/localfs.rs`) maps file handles ↔ paths/inodes and answers
 lookup/getattr/read/readdir(plus)/readlink/fsinfo. `files/src/server.rs` builds the rustls

@@ -1096,7 +1096,9 @@ mod tests {
 
     fn fh(b: &[u8]) -> nfs_fh3 {
         nfs_fh3 {
-            data: b.to_vec().into(),
+            data: nfs3_types::xdr_codec::BoundedOpaque::<64>::from_slice(b)
+                .unwrap()
+                .into_owned(),
         }
     }
 

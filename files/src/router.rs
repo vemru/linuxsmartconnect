@@ -496,7 +496,7 @@ mod tests {
     #[test]
     fn check_fattr3_and_replies() {
         let meta = std::fs::metadata("Cargo.toml").unwrap();
-        let attr = nfs3_server::fs_util::metadata_to_fattr3(1, &meta);
+        let attr = crate::localfs::metadata_to_fattr3(1, &meta);
         let mut b = Vec::new();
         write_fattr3(&mut b, &attr);
         assert_eq!(b.len(), 84);
