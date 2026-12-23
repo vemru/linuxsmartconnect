@@ -43,6 +43,15 @@ have_user_manager() {
 	command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1
 }
 
+restore_previous_install() {
+	trap - EXIT
+	if [ -d "$opt_dir.old" ]; then
+		if [ -d "$opt_dir" ]; then mv "$opt_dir" "$opt_dir.new"; fi
+		mv "$opt_dir.old" "$opt_dir"
+	fi
+	exit "$1"
+}
+
 install_app() {
 	enable=0
 	for a do
@@ -62,10 +71,7 @@ install_app() {
 		rm -rf "$opt_dir.old"
 		mv "$opt_dir" "$opt_dir.old"
 		# Restore the prior application tree if integration or service restart fails.
-		trap 'status=$?; trap - EXIT; if [ -d "$opt_dir.old" ]; then
-			if [ -d "$opt_dir" ]; then mv "$opt_dir" "$opt_dir.new"; fi
-			mv "$opt_dir.old" "$opt_dir"
-		fi; exit "$status"' EXIT
+		trap 'restore_previous_install "$?"' EXIT
 	fi
 	mv "$opt_dir.new" "$opt_dir"
 

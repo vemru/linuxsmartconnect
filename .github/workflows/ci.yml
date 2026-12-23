@@ -55,6 +55,8 @@ jobs:
         run: |
           shellcheck -x -P SCRIPTDIR packaging/*.sh packaging/appimage/*.sh packaging/{arch,fedora,debian}/build-in-container.sh packaging/smartconnect-{send,share}
           shellcheck -s bash packaging/arch/{PKGBUILD,smartconnect-linux.install}
+      - name: Test AppImage rollback and retry
+        run: bash tests/test_appimage_rollback.sh
       - name: Test smartconnect-share
         run: bash tests/test_smartconnect_share.sh
       - name: Test web-install
