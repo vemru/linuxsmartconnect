@@ -39,16 +39,10 @@ and [docs/](docs/) for details.
     `statfs` probe in the helper, the GTK app and the plugin). Left: the daemon spawning/supervising
     `smartconnect-files` itself (auto-mount without a front-end), and verifying the reconnect against
     a real phone (tested end to end against this crate's own NFS-over-TLS server).
-- **Clipboard images and files.** Control plane understood (service 9 file-list + PULL); the daemon
-  now recognises an incoming image/file clip but does not fetch it yet. The bytes move over **fex**
-  (service 2), which is now fully reverse-engineered and implemented for app icons: TLS pinned to
-  the advertised fingerprint, a WebSocket of `action`/`ack` text frames, `GET /download` of a zip,
-  `status` type 1 (see `docs/protocol/file-exchange.md` §3; the X25519/HKDF/Ed25519 crypto in the
-  older notes is the cloud path, not the LAN one). Left: send PULL for an image clip, catch the
-  service 2 `FileExSendData`, pull it with `smartconnect_fex::client::pull` (check whether clipboard
-  sends use the zip mode or the per-file `/downloadFile` mode), and put the image on the clipboard.
-- **Send and receive single files (fex).** The fex client can pull an offer (`smartconnect-fex
-  pull`), but there's no way to send a file to the phone or to accept one the phone sends, and no UI.
+- **Clipboard images.** Verify single-image transfers in both directions on a phone, including
+  the size limit and GNOME fallback. General file clips remain unsupported.
+- **File transfers.** Verify `smartconnectd send` and incoming phone shares separately from
+  the File Station mount and folder share.
 
 ## App streaming
 

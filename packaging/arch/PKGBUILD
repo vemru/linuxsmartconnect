@@ -7,15 +7,15 @@
 # Set CARGO_TARGET_DIR to reuse an existing build directory.
 
 pkgname=smartconnect-linux
-pkgver=0.4.0
+pkgver=0.5.2
 pkgrel=1
 pkgdesc='Unofficial Linux peer for the Motorola Smart Connect phone app'
 url='https://github.com/vemru/linuxsmartconnect'
 arch=('x86_64')
-license=('MIT')
-depends=('avahi' 'dbus' 'glib2' 'glibc' 'gst-plugins-bad' 'gst-plugins-bad-libs'
+license=('MIT' 'Apache-2.0')
+depends=('avahi' 'curl' 'dbus' 'glib2' 'glibc' 'gst-plugins-bad' 'gst-plugins-bad-libs'
          'gst-plugins-base-libs' 'gst-plugins-good' 'gstreamer' 'gtk4' 'hicolor-icon-theme'
-         'libadwaita' 'libgcc' 'libnice' 'pango')
+         'jq' 'libadwaita' 'libgcc' 'libnice' 'pango' 'procps-ng' 'python')
 makedepends=('cargo' 'pkgconf')
 optdepends=('gst-plugin-va: hardware H.264 decoding and encoding (video needs this or gst-libav)'
             'gst-libav: software H.264 decoding'
@@ -26,6 +26,8 @@ optdepends=('gst-plugin-va: hardware H.264 decoding and encoding (video needs th
             'bluez: Bluetooth LE wake'
             'quickshell: quick-reply window (Noctalia Shell ships its own)'
             'networkmanager: Hotspot tile'
+            'xdg-utils: opening the shared folder from smartconnect-share --open'
+            'openbsd-netcat: phone-connection status in smartconnect-share notifications'
             'v4l2loopback-dkms: the phone as a webcam every app sees'
             'wvkbd: keyboard button on the phone display (AUR)'
             'noctalia-shell: the Smart Connect panel plugin (AUR)')
@@ -67,6 +69,7 @@ package() {
     install -Dm755 "$rel/$b" "$pkgdir/usr/bin/$b"
   done
   install -Dm755 "$_root/packaging/smartconnect-share" "$pkgdir/usr/bin/smartconnect-share"
+  install -Dm755 "$_root/packaging/smartconnect-send" "$pkgdir/usr/bin/smartconnect-send"
 
   # The unit in the repository runs ~/.local/bin/smartconnectd; here it is /usr/bin.
   install -d "$pkgdir/usr/lib/systemd/user"
@@ -80,10 +83,13 @@ package() {
     "$pkgdir/usr/share/applications/dev.smartconnect.Share.desktop"
   install -Dm644 "$_root/packaging/dev.smartconnect.Display.desktop" \
     "$pkgdir/usr/share/applications/dev.smartconnect.Display.desktop"
+  sed -i 's|^Exec=smartconnect-display$|Exec=/usr/bin/smartconnect-display|' \
+    "$pkgdir/usr/share/applications/dev.smartconnect.Display.desktop"
   install -Dm644 "$_root/packaging/dev.smartconnect.Linux.svg" \
     "$pkgdir/usr/share/icons/hicolor/scalable/apps/dev.smartconnect.Linux.svg"
   install -Dm644 "$_root/packaging/README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
-  install -Dm644 "$_root/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$_root/LICENSE-MIT" "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
+  install -Dm644 "$_root/LICENSE-APACHE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
 
   # Noctalia looks for plugins per user; smartconnect-linux.install says how to link this copy.
   local plugin="$pkgdir/usr/share/$pkgname/noctalia-plugin/smart-connect" f

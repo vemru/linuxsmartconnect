@@ -2,9 +2,8 @@
 
 **Status in this project:** Text sync in both directions is implemented and verified on a device
 (phone copies appear in the Linux clipboard through `wl-copy`; Linux copies reach the phone through
-`wl-paste --watch`, or on GNOME through Xwayland). File and image clips: the control plane is documented
-[below](#image-and-file-clips); the daemon recognises them and logs them, but does not fetch the
-bytes yet (the fex client exists but isn't wired to clipboard clips).
+`wl-paste --watch`, or on GNOME through Xwayland). Single-image sync is implemented in both directions.
+General file clips are unsupported.
 
 **Implementation:** [`src/clipboard.rs`](../../src/clipboard.rs), wired into the session loop in
 [`src/server.rs`](../../src/server.rs).
@@ -87,8 +86,7 @@ sequenceDiagram
 - The PC should set its own clipboard and do nothing else: no acknowledgement, SYNCED or PULL is
   expected (OBSERVED).
 - A copy of a file or image arrives as an UPDATE_NOTIFY **without** `text` (it carries file
-  metadata instead). See [Image and file clips](#image-and-file-clips); this project recognises it
-  and does not fetch it yet.
+  metadata instead). See [Image and file clips](#image-and-file-clips); the daemon requests a single eligible image.
 
 ### PC to phone
 
@@ -105,11 +103,7 @@ sequenceDiagram
 
 ## Image and file clips
 
-**Status in this project: not implemented** (text only). This section documents the control half,
-reconstructed from static evidence (OBSERVED unless tagged). The *bytes* do not travel on service 9
-— they move over **fex** ([file-exchange.md](file-exchange.md#3-fex--fileex-service-2)). This
-project now has a fex client (it downloads the app icons, service 17), but it is not wired to
-clipboard clips yet.
+Service 9 carries metadata. [FileEx](file-exchange.md#3-fex--fileex-service-2) transfers the bytes.
 
 A clip that holds files or an image uses the same `UPDATE_NOTIFY` (msgId 3), but `data` carries a
 file list instead of `text`:
@@ -146,19 +140,14 @@ phone sends `PULL`, the PC pushes over fex — or the phone mounts the PC's path
 (service 30) when every `path` is non-empty. Which path a genuine PC drives is an open question for a
 capture (INFERRED).
 
-### Why this project does not pull yet
+### Linux implementation
 
-Receiving the bytes needs the **fex client**: TLS pinned to the advertised fingerprint, a
-WebSocket of `action`/`ack` text frames, then `GET /download` (see
-[file-exchange.md §3](file-exchange.md#the-lan-pull-protocol-https--a-websocket-of-text-frames-observed-on-a-device);
-the earlier "AES-256-GCM, per-chunk-signed" description was the cloud path, not the LAN one). That
-client exists ([`fex/`](../../fex/src/client.rs), verified on a device for app icons), and the
-service 2 `FileExSendData` that follows a PULL carries the same `port` + `fingerprint` (INFERRED to be
-the same server). What is left: send PULL, catch the service 2 advert, pull with
-`smartconnect_fex::client::pull` (or the direct `/downloadFile` mode, if clipboard sends use it),
-and put the image on the clipboard. Until then the daemon recognises an incoming image/file clip and
-logs it, but does **not** send a PULL. That is deliberate and safe: the phone simply gets no pull and
-nothing crashes.
+For one supported image up to 10 MiB, the daemon sends PULL with the clip ID, then uses
+the service 2 offer to fetch a ZIP from the phone and passes the image to `wl-copy`.
+In the other direction it advertises an empty path to avoid a Share Hub mount. On PULL,
+it offers a ZIP on the daemon TLS port through [fex_host.rs](../../src/fex_host.rs).
+These are code paths. Device verification of app-icon downloads does not establish
+clipboard interoperability.
 
 ## Pitfalls
 
@@ -174,8 +163,8 @@ nothing crashes.
    those to the phone (`wl-paste` reports them with the state `sensitive`).
 6. **Version changes take effect on the next connection,** because the phone caches the PC's
    versions at verify time.
-7. **Do not log clipboard text.** This project's session logs can contain it and are kept private
-   (mode 0600).
+7. **Do not log clipboard text.** Session logs redact clipboard text. The separate
+   [Timeline database](../security.md#data-on-disk) can contain text previews.
 
 ## Open questions
 

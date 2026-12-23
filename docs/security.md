@@ -33,11 +33,13 @@ security the phone offers, which limits what this project can change.
 | Direction | What | Protection |
 |---|---|---|
 | Inbound TCP 52020 (`--port`), **all interfaces** | TLS WebSocket for pairing, sessions (`/readyfor/`) and Connect-button triggers (`/readyfor/mdns`). | TLS 1.2/1.3 (rustls). A session needs a valid pairing token or a known phone id (see below). |
+| FileEx transfers | The same TLS listener serves outgoing files and clipboard images at `/websocket` and `/download`. Incoming transfers use the phone’s advertised port. | Offers can contain personal files or screenshots. The phone receives the PC certificate fingerprint with the offer. |
 | mDNS advert (`_readyformdns._tcp` via avahi) | TXT records: this run's salted device id, the PC name (`--name`), the certificate fingerprint (hex), static type fields, a timestamp. | Public on the LAN by design. The fingerprint is stable, so the PC can be recognised on the network across restarts. |
 | Outbound TCP to the phone's discovery port | One sealed invite when reconnecting over Wi-Fi. | AES-256-GCM sealing with the per-pair key. The phone's TLS certificate is throwaway and isn't checked. |
 | Bluetooth LE (Connect wake) | The PC scans, connects to the phone as a GATT central, writes one sealed invite and disconnects. | The same AES-GCM sealing. The adapter's power state is never changed. |
 | Bluetooth LE peripheral (only without `--no-ble`) | Advertises service 0x5246 with this run's device id. The GATT server only logs writes. Also powers the adapter on at startup. | Experimental and not needed. The systemd unit passes `--no-ble`. |
 | Outbound TCP to the phone's fex port (app icons) | On every app list (service 17) the daemon connects to the port the phone advertised, on the phone's session address, and downloads the app icons. | TLS 1.3, the phone's throwaway certificate pinned by the SHA-256 fingerprint from the (authenticated) app list. Icons are size-capped, must be PNGs and are written only under `~/.cache/smartconnect-linux/app-icons/` with plain file names (no paths). On the phone's side the server does not authenticate the client: its `token` is not checked by the download route, so another device on the LAN that reaches the port in time could fetch the same icons (a phone-side property; the icons reveal which apps are installed). |
+| Outbound HTTPS from `smartconnect-gui` (in-app updates) | Checks `api.github.com/repos/vemru/linuxsmartconnect/releases/latest` (or `releases?per_page=10` when prereleases are enabled) at most once a day if enabled (off-switch in **Preferences → Updates**), and downloads assets only when the user clicks Update / Download. | Runs in `smartconnect-gui` only (never `smartconnectd`) via host `curl` with configuration files disabled and `--proto =https --proto-redir =https --tlsv1.2` and time limits. Release files are capped at 512 MiB and must match the published size when available. Download and release-page URLs are reconstructed from the pinned repo, strictly validated SemVer tag, and validated asset name — JSON URLs are never trusted. Requires a single exact entry in `SHA256SUMS` from the same release and verifies the file in Rust with SHA-256 inside a `0700` staging directory (`0600` sibling file for portable AppImages) before installation. For native packages, the authorized installer reads the package from standard input and verifies a private copy again before invoking the package manager. Checksums from the same release do not independently authenticate the publisher. |
 | Outbound TCP to the phone's NFS ports (`smartconnect-files list`/`mount`) | NFSv3 to the ports the phone names in its File Station handshake reply (service 168, `cmd=1001`), which travels over the authenticated session. | Mutual TLS. The phone's certificate is pinned by the SHA-256 fingerprint from that reply; it is a minimal X.509 v1 certificate that webpki rejects, so the chain check is bypassed and only the pin and the handshake signature (checked against the pinned certificate's key) are verified. The phone checks this PC's client certificate by the fingerprint the PC sent in the handshake. |
 | Inbound TCP 2049 (`smartconnect-files serve` only, `--port`), **all interfaces** | NFSv3 export of `--sharedir` (default: `~/SmartConnect`, created if missing) for the phone, hidden (dot) entries excluded unless `--include-hidden`. Only listens while `serve` runs. | Mutual TLS. A client certificate is accepted only when its SHA-256 fingerprint is one the connected phone sent on service 168, during this run or (the last 4, kept in `files-identity/phone-fps`) an earlier one; anything else is refused in the TLS handshake. Standard NFS writes are refused; the only change the phone can make is Lenovo's batch delete, which moves files to the Trash (`--read-only` refuses it too). |
 | UDP, WebRTC (mirroring, app streaming, phone display, webcam) | Media between the phone and the helper. Only UDP candidates on the address the phone already reached the daemon on (`pcAddress`) are offered; without it, private IPv4 addresses on non-virtual interfaces. `SMARTCONNECT_ICE_ADDRESSES` overrides this. The webcam offers addresses on the phone's own subnet. | DTLS-SRTP (standard WebRTC encryption), negotiated over the TLS control channel. |
@@ -69,7 +71,7 @@ security the phone offers, which limits what this project can change.
 
 These are the kinds of things the Windows app allows too. A paired phone can:
 
-- push clipboard text into your Linux clipboard, and receive what you copy as text (password-manager
+- exchange clipboard text and supported images with your PC (password-manager
   copies marked sensitive are never sent);
 - show notifications on your desktop and receive the replies you type;
 - lock your session (the PC lock tile). It can't unlock it;
@@ -136,6 +138,8 @@ tightens them when it rewrites files left by older versions.
 | `pairing-qr.svg` | 0600 | The current pairing QR, with a live token | **Sensitive while the token is valid.** |
 | `identity.json` | 0600 | This PC's ids and display name | Identifying, not secret. |
 | `phone-endpoints.json` | 0600 | The phone's last LAN address and discovery port | Personal (network info). |
+| `features.json` | 0600 | Per-device feature settings | Contains device identifiers. |
+| `timeline.db` | 0600 requested | Session events, file names and paths, clipboard text previews (up to 80 bytes), and notification titles and bodies except CallStyle | **Sensitive.** Stored even with session logging off. |
 | `sessions/*.jsonl` | 0600, in a 0700 directory | Frame logs, only written with `--session-log` (see [below](#session-logs)) | **Personal**, with secrets redacted. |
 | `cert.pem` | umask (0644) | The public certificate | Public. |
 | `notif-mute.json` | umask (0644) | Package names you muted | Low. |
@@ -159,7 +163,13 @@ Elsewhere:
 | `~/.cache/smartconnect/apps.json` | The list of apps installed on your phone, work profile included | until deleted |
 | `~/.cache/smartconnect/mirror-host.log` | Stream host output when the GTK app started it | until deleted |
 | NetworkManager | A `SmartConnect-XXXX` Wi-Fi profile with its password while you use the Hotspot tile. Deleted when the phone stops the hotspot. | It stays if the daemon stops first. |
-| Memory only | Phone status, the last 30 notifications, the SMS cache | daemon lifetime |
+| Memory only | Live phone status, recent notification objects and SMS cache | daemon lifetime |
+
+**Timeline privacy.** The daemon prunes entries older than 30 days at startup. If it cannot
+open the database in the state directory, it tries its working directory, then memory.
+Keep the database out of bug reports. To remove all Timeline entries, use **Clear** in
+Timeline or run `smartconnectd timeline clear`. This also clears entries hidden by filters.
+Downloaded files stay on disk.
 
 ## Logging and redaction
 
@@ -268,6 +278,40 @@ Fixed:
   daemon, delete its entry from `paired.json`, and start the daemon again.
 - **Leaked `key.pem` or `paired.json`:** create a new identity (see
   [Starting over](troubleshooting.md#starting-over)) and pair again.
+
+## CI proof-of-work and limitations
+
+Both CI (`ci-ok`) and Release (`stage`) run a fail-closed Python proof gate
+(`.github/scripts/verify_proof.py`) against the current GitHub Actions run and attempt jobs API
+(`actions: read`).
+
+- **Token isolation:** `GH_TOKEN` is scoped to a separate `gh api` fetch step that writes `run.json`
+  and paginated `jobs.json` into `$RUNNER_TEMP`; the checkout and Python verifier never receive it.
+- **Required jobs and steps:** The verifier requires `completed/success` for the expected run ID,
+  run attempt, repository, event, and commit SHA across Rust checks (formatting, Clippy, tests,
+  `cargo-deny`), Gitleaks secret scanning, packaging/Python/shell tests, and smoke tests.
+- **PR `head_sha` vs merge SHA:** On `pull_request` events, GitHub Actions reports the PR head
+  commit as `head_sha` while `GITHUB_SHA` is the synthetic merge commit; the gate validates
+  `head_sha` and records both. Outside `pull_request`, both SHAs must match.
+- **Docs-only and rehearsal:** Docs-only CI delegates skip verification to `ci-ok`'s `needs` checks
+  and rejects unexpected non-skipped code/packaging/smoke jobs if present. Release `stage`
+  distinguishes `workflow_dispatch` rehearsals (artifacts only, no provenance or publish) from tag
+  pushes.
+- **No raw logs:** Step summaries include only commit SHAs, the canonical run/attempt link, and a
+  compact status table.
+
+**Limitations:**
+
+- Branch protection on `master` requires `ci-ok` alongside the existing GitHub Actions checks
+  (admin bypass unchanged).
+- A pull request that modifies `.github/workflows/ci.yml` or `.github/scripts/verify_proof.py` runs
+  its own workflow/script definition; branch protection and human review remain necessary.
+- Required job and step names are coupled to the workflow YAML; renaming one fails closed until
+  `verify_proof.py` is updated.
+- Gitleaks uses exact fingerprints in `.gitleaksignore` for confirmed historical synthetic test
+  placeholders and cannot detect every semantic secret or runtime data leak.
+- Hardware, live-desktop, D-Bus, audio, and FUSE tests remain ignored in headless CI; green CI proof
+  is not hardware verification.
 
 ## Reporting a vulnerability
 

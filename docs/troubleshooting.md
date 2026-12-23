@@ -167,8 +167,8 @@ BLE peripheral.
   print what you copied.
 - **Phone → Linux:** needs `wl-copy` and `WAYLAND_DISPLAY` too. The journal logs
   `clipboard: phone → Linux` with the character count.
-- **Never sent, by design:** copies marked sensitive by a password manager, and anything that isn't
-  text (images, files).
+- **Never sent, by design:** copies marked sensitive by a password manager, general file clips and
+  images over 10 MiB. Try copying a single small PNG.
 - The phone only accepts clipboard updates after it has negotiated the clipboard with the PC, which
   it does at the start of each connection.
 
@@ -472,8 +472,8 @@ The live equivalent is the control socket's `watch` command
   ([details](protocol/notifications.md#whose-picture-is-person_icon)).
 - **Browsing the phone's files can be slow:** Every directory and file read is an NFS round-trip over
   TLS to the phone, so large folders and big files feel sluggish without caching.
-- **Writing to the phone and the image/file clipboard aren't implemented yet:** Sharing a PC folder
-  *to* the phone is supported via `smartconnect-files serve`, but NFS write path to `/sdcard` is not yet available.
+- **The phone mount is read-only.** Use `smartconnectd send PATH` for a one-time transfer
+  or `smartconnect-files serve` to let the phone browse a PC folder.
 - **The webcam is 1280×720 at 30 fps:** The phone app fixes this in this mode. Without
   `v4l2loopback` the camera is PipeWire-only (OBS, Firefox with `media.webrtc.camera.allow-pipewire`).
 - **Extend on niri needs a virtual output:** niri can't create one, so use the `vkms` module or an

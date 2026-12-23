@@ -37,3 +37,12 @@ everything (`--dry-run` to preview).
 Programs find each other by `$SMARTCONNECT_<NAME>_BIN`, then the directory of the running binary,
 then `PATH` (the Noctalia plugin: its settings, then `PATH`). Never hard-code a home or build
 directory path in code, defaults or docs.
+
+## Reporting verification evidence
+
+When reporting CI or release results, cite the commit SHA(s) (both PR `head_sha` and merge
+`GITHUB_SHA` for PR runs), the exact run/attempt URL, the route or mode (`docs-only`, `full`,
+`rehearsal`, or `tag-release`), and the summary pass/fail table. Never paste raw logs or secrets,
+and never treat local-only, skipped, failed, incomplete, or stale-attempt runs as proof for code
+or release gates. Branch protection on `master` requires `ci-ok` alongside the existing GitHub
+Actions checks (admin bypass unchanged).

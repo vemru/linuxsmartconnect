@@ -61,14 +61,16 @@ session, and both devices on the same Wi-Fi subnet. Local discovery uses Avahi.
 
 The project has been tested on a Motorola Edge 60 Stylus with Smart Connect 09.0.3.013
 and Arch Linux running niri 26.04 with Noctalia Shell. Display capture and input support
-vary by desktop.
+vary by desktop. See [Linux distribution support](docs/distributions.md) for the
+compatibility matrix, per-distribution install steps, and what to do on unsupported
+distributions.
 
 ### Build from source
 
-Install **Git**, **stable Rust 1.96 or newer**, and the packages for your distribution.
+Install **Git**, **stable Rust and Cargo 1.96 or newer**, and the packages for your distribution.
 Follow the [system service setup](docs/installation.md#system-services) before building.
 
-[Arch Linux](docs/installation.md#arch-linux) · [Debian and Ubuntu](docs/installation.md#debian-and-ubuntu-untested) · [Fedora](docs/installation.md#fedora-untested)
+[Arch Linux](docs/installation.md#arch-linux) · [Debian and Ubuntu](docs/installation.md#debian-and-ubuntu-untested) · [Fedora](docs/installation.md#fedora-untested) · [All distributions](docs/distributions.md)
 
 ```bash
 git clone https://github.com/vemru/linuxsmartconnect.git
@@ -81,8 +83,9 @@ Run the installer as your regular user. It builds the workspace, installs the pr
 `smartconnectd` user service.
 
 <details>
-<summary>AppImage, optional components, and removal</summary>
+<summary>AppImage, release packages, optional components, and removal</summary>
 
+- Prebuilt x86_64 **release packages** are published for Arch Linux (`.pkg.tar.zst`), Fedora 44 (`.rpm`), and Debian 13 (`.deb`); see [release packages](docs/installation.md#release-packages).
 - If a release includes an **x86_64 AppImage**, [open it and choose Set up](docs/installation.md#appimage). **Try without installing** keeps the service running only while the app is open.
 - For file browsing, install `fusermount3`. See [optional kernel modules](docs/installation.md#optional-kernel-modules) for webcam output and desktop extension on niri.
 - To use the shell panel, follow the [Noctalia plugin setup](docs/installation.md#noctalia-plugin).

@@ -3,7 +3,7 @@
 **Status in this project:** Implemented and verified on a device: the phone accepts a control
 request and reports its screen size, absolute pointer moves are applied on the phone, and stopping
 works in both directions. Keyboard handling and the feel of the pointer (gain, edge return) are
-implemented but less tested. Drag and drop (service 24) is not implemented.
+implemented but less tested. Interactive drag and drop is unsupported. Incoming service 24 shares are handled separately.
 
 **Implementation:** [`crosscontrol/src/`](../../crosscontrol/src/) (`smartconnect-crosscontrol`:
 `core.rs` holds the session and input forwarding; `layer.rs` captures the pointer at a screen edge
@@ -176,7 +176,8 @@ of its own.
 
 ## Drag and drop (service 24)
 
-Not implemented here; described for completeness (OBSERVED in the phone app). The phone's drag and
+[The share handler](../../src/share.rs) accepts incoming `cmd 1` file and text offers.
+The full drag gesture described here was observed in the phone app. The phone's drag and
 drop handler uses service 24 (Windows-side analysis labels service 21 as drag and drop; prefer 24
 and re-check on a device). It is active while service 15, 26 or 1 is connected, needs a phone-side
 feature flag, and uses `ver: "1.0"`.

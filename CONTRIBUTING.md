@@ -105,7 +105,7 @@ By contributing to `smartconnect-linux`, you agree that your contributions will 
 
 ## Release and optional issue review
 
-See [Releasing](docs/releasing.md) for the AppImage workflow and rehearsal.
+See [Releasing](docs/releasing.md) for the AppImage and native package workflows and rehearsal.
 
 The repository owner can opt in to OpenCode reviews by setting Actions variable
 `OPENCODE_MODEL` to a `provider/model`, storing its provider key in Actions secret

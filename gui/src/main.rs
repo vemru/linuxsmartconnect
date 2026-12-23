@@ -21,6 +21,8 @@ mod setup;
 mod share;
 mod timeline;
 mod tray;
+mod update;
+mod update_ui;
 mod webcam;
 mod window;
 
@@ -48,6 +50,13 @@ picture.qr { background: white; border-radius: 12px; padding: 12px; }
 ";
 
 fn main() -> glib::ExitCode {
+    if std::env::args()
+        .skip(1)
+        .any(|a| a == "--version" || a == "-V")
+    {
+        println!("smartconnect-gui {}", update::CURRENT_VERSION);
+        return glib::ExitCode::SUCCESS;
+    }
     let app = adw::Application::builder()
         .application_id(APP_ID)
         .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)

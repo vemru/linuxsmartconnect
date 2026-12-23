@@ -3,11 +3,10 @@
 **Status in this project:** phone→PC **file browsing is implemented and verified on a device**
 (`smartconnect-files`, a read-only FUSE mount over NFSv3-on-mutual-TLS). The reverse, **PC→phone
 sharing (phone mounts the PC), is implemented and verified on a device** (`smartconnect-files
-serve`, a read-only NFSv3 *server* over the same mutual TLS; see
+serve`, an NFSv3 *server* with optional deletion to Trash over the same mutual TLS; see
 [PC→phone: `serve`](#pcphone-sharing-serve-verified-on-a-phone) below). Writing to the
 phone is not built. The **fex pull client is implemented and verified on a device** for the app
-icons the phone offers on service 17 ([`fex/`](../../fex/), `smartconnect-fex`); clipboard images,
-which use the same transfer server, are not wired to it yet. This page documents
+icons the phone offers on service 17 ([`fex/`](../../fex/), `smartconnect-fex`); the daemon also uses FileEx for clipboard images and direct file transfers. This page documents
 the three mechanisms Smart Connect uses to move file *bytes* — file browsing, clipboard
 images/files, drag-and-drop and "send files" — reconstructed from the phone app (JADX) and the
 Windows binaries (Ghidra), and confirmed live for the File Station / NFS (phone→PC) path.
@@ -230,7 +229,7 @@ the client**. `smartconnect-files serve [--sharedir DIR]` implements it.
   client cert is accepted only by that `SHA-256(DER)` fingerprint, verified exactly like the client
   side — webpki is bypassed because the phone's cert is X.509 v1). The phone pins the PC's `fp` from
   the reply. Then the phone opens a mutual-TLS TCP connection to `ip:nfsport` and speaks NFSv3,
-  which the PC serves **read-only** over the shared directory. The phone's `type:0` carries two
+  which refuses ordinary writes. Lenovo batch deletion moves files to Trash unless `--read-only` is set. The phone's `type:0` carries two
   fingerprints: `fp` is the certificate it presents on this SSL connection (OBSERVED), `fp2` is the
   native one used only by the QUIC tunnel. It compares our `fp` case-insensitively (OBSERVED).
 - **No PORTMAP, no MOUNT (OBSERVED on a phone).** When the reply's `nfsport` is non-zero the phone's
@@ -513,12 +512,8 @@ it appears on the LAN direct path: confidentiality and server authentication the
 plus the pinned certificate (OBSERVED: the whole exchange above works with nothing else). Likewise no
 binary frame header or magic: the frames are WebSocket text messages.
 
-**Reuse for clipboard images (INFERRED).** A clipboard image's service 2 `FileExSendData` carries
-`port` + `fingerprint` (and an empty `token`) from the same `fileTransfer_SendFilesJsonAsync`
-family, so it should be pulled with the same client (`smartconnect_fex::client::pull`, or
-`smartconnect-fex pull --host … --port … --fingerprint …`). Not yet verified: whether that send
-uses the zip mode above or the direct mode behind `/downloadFile` (one request per `index`), which
-would need a small addition to the client.
+**Clipboard images.** Linux uses ZIP transfers for single images in both directions.
+The daemon serves outgoing offers on its TLS port and pulls incoming offers from the phone.
 
 See [clipboard.md](clipboard.md#image-and-file-clips) for the service-9 signalling that precedes this.
 
@@ -532,11 +527,11 @@ See [clipboard.md](clipboard.md#image-and-file-clips) for the service-9 signalli
 | NFSv3 server + client logic | **Ready** | Standard RFC 1813; programs/procs/root-FH OBSERVED; custom procs optional |
 | Cert fingerprint exchange + pinning | **Ready** | `SHA-256(DER)` uppercase hex, over the control channel, OBSERVED |
 | NFS transport `SOCKET_SSL` (mutual-TLS TCP) | **Ready — confirmed default** | The phone defaults `dt2type` to `2` and clamps non-`3` to `2`; the PC selects it. Pure TLS, reimplementable with rustls + a custom fingerprint verifier |
-| `cmd=1001` NFS handshake (svc 168) | **Implemented** | Phone→PC verified on a device (`smartconnect-files mount`); the PC's `type:1` reply for `serve` is built, not verified with a phone |
+| `cmd=1001` NFS handshake (svc 168) | **Implemented** | Phone→PC verified on a device (`smartconnect-files mount`); `serve` also verified with a phone |
 | NFS transport `SOCKET_DT2` (QUIC tunnel) | **Not needed** | Only if the PC asks for `dt2type:3`; smartconnect-linux simply won't |
 | fex LAN transport (which socket) | **Ready** | TCP to an advertised `[50000,59999]` port, OBSERVED |
 | fex pull (TLS pin, WebSocket frames, `/download` zip, `status`) | **Implemented, verified on a device** | [`fex/`](../../fex/): `smartconnect-fex` + the daemon's app-icon fetch; see [§3](#the-lan-pull-protocol-https--a-websocket-of-text-frames-observed-on-a-device) |
-| fex for clipboard images | **Client ready, not wired** | Same server family (INFERRED); zip vs `/downloadFile` mode to confirm with one image clip |
+| fex for clipboard images | **Implemented** | Verify both directions on a phone |
 
 ### Verdict: file access is implementable in pure Rust on a LAN
 
@@ -552,12 +547,8 @@ cert fingerprint and presents a self-signed cert whose fingerprint was announced
 
 1. **The write path.** The mount is read-only: NFS writes to the phone (and the `nfs_dependency`
    bit-16 data channel they may need) are not built.
-2. **A live `serve` test.** The PC→phone server answers the phone's own `type:0` on service 168 and
-   passes loopback tests, but no phone has mounted it yet. Unconfirmed on the wire: which reply
-   fields the phone insists on, and whether it uses portmap.
-3. **fex for clipboard images.** The client is done (§3) but isn't wired to service 9 clips; one
-   image clip will show whether the phone serves it as a zip or through `/downloadFile`.
-4. The one still-inferred NFS literal is `PROTOCOL_TCP`/`UDP` (almost certainly `"tcp"`/`"udp"`).
+2. **Clipboard interoperability.** Verify ZIP transfers in both directions on a phone.
+3. The one still-inferred NFS literal is `PROTOCOL_TCP`/`UDP` (almost certainly `"tcp"`/`"udp"`).
 
 ### Driving the handshake by hand
 

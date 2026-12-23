@@ -132,4 +132,59 @@ for attempt in {1..40}; do
 done
 test -f "$TEST_SHARE/mock-files-server-started"
 echo "[PASS] Source share found the local files server"
-echo "==> All 9 integration tests passed!"
+
+echo "==> Test 10: Repeated identical-basename collisions never overwrite"
+rm -rf "$SRC_DIR/dup1" "$SRC_DIR/dup2" "$SRC_DIR/dup3"
+mkdir -p "$SRC_DIR/dup1" "$SRC_DIR/dup2" "$SRC_DIR/dup3"
+echo "v1" > "$SRC_DIR/dup1/dup.txt"
+echo "v2" > "$SRC_DIR/dup2/dup.txt"
+echo "v3" > "$SRC_DIR/dup3/dup.txt"
+"$SHARE_SCRIPT" "$SRC_DIR/dup1/dup.txt"
+"$SHARE_SCRIPT" "$SRC_DIR/dup2/dup.txt"
+"$SHARE_SCRIPT" "$SRC_DIR/dup3/dup.txt"
+cmp "$SRC_DIR/dup1/dup.txt" "$TEST_SHARE/dup.txt"
+cmp "$SRC_DIR/dup2/dup.txt" "$TEST_SHARE/dup_1.txt"
+cmp "$SRC_DIR/dup3/dup.txt" "$TEST_SHARE/dup_2.txt"
+echo "[PASS] Three identical basenames stored without overwriting"
+
+echo "==> Test 11: shareReadOnly=true passes --read-only to smartconnect-files"
+args_log="$TMP_DIR/serve-args.txt"
+rm -f "$args_log"
+cat > "$BUNDLE_BIN/smartconnect-files" <<MOCK
+#!/bin/sh
+printf '%s\n' "\$@" > "$args_log"
+MOCK
+chmod +x "$BUNDLE_BIN/smartconnect-files"
+cat <<JSON > "$FAKE_CONFIG_HOME/smartconnect-linux/gui.json"
+{
+  "files": {
+    "share": false,
+    "shareDir": "$TEST_SHARE",
+    "shareReadOnly": true,
+    "shareHidden": true
+  }
+}
+JSON
+echo "ro test" > "$SRC_DIR/ro.txt"
+"$SHIM_BIN/smartconnect-share" "$SRC_DIR/ro.txt"
+for attempt in {1..40}; do
+  [ -s "$args_log" ] && break
+  sleep .05
+done
+grep -qx -- "--read-only" "$args_log"
+grep -qx -- "--include-hidden" "$args_log"
+echo "[PASS] shareReadOnly and shareHidden forwarded to smartconnect-files"
+
+echo "==> Test 12: Corrupt gui.json defaults safely to --read-only"
+rm -f "$args_log"
+printf '{invalid json' > "$FAKE_CONFIG_HOME/smartconnect-linux/gui.json"
+echo "corrupt test" > "$SRC_DIR/corrupt.txt"
+"$SHIM_BIN/smartconnect-share" "$SRC_DIR/corrupt.txt"
+for attempt in {1..40}; do
+  [ -s "$args_log" ] && break
+  sleep .05
+done
+grep -qx -- "--read-only" "$args_log"
+echo "[PASS] Corrupt gui.json defaulted safely to --read-only"
+
+echo "==> All 12 integration tests passed!"

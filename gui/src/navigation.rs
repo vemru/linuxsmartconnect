@@ -6,6 +6,7 @@ pub struct Navigation {
     split: adw::OverlaySplitView,
     toggle: gtk::Button,
     search: gtk::Button,
+    update_banner: adw::Banner,
 }
 
 impl Navigation {
@@ -84,8 +85,13 @@ impl Navigation {
         header.pack_start(&toggle);
         header.pack_start(&search);
         header.pack_end(device);
+        let update_banner = adw::Banner::builder()
+            .button_label("View Update")
+            .revealed(false)
+            .build();
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&header);
+        toolbar.add_top_bar(&update_banner);
         toolbar.set_content(Some(content));
         let split = adw::OverlaySplitView::builder()
             .min_sidebar_width(192.)
@@ -196,9 +202,29 @@ impl Navigation {
                 split,
                 toggle,
                 search,
+                update_banner,
             },
             window,
         )
+    }
+
+    pub fn set_update_banner(&self, version: Option<&str>) {
+        match version {
+            Some(ver) => {
+                self.update_banner
+                    .set_title(&format!("Smart Connect {ver} is available"));
+                self.update_banner.set_revealed(true);
+            }
+            None => {
+                self.update_banner.set_revealed(false);
+            }
+        }
+    }
+
+    pub fn connect_update_clicked(&self, on_click: impl Fn() + 'static) {
+        self.update_banner.connect_button_clicked(move |_| {
+            on_click();
+        });
     }
 
     pub fn set_enabled(&self, on: bool) {
