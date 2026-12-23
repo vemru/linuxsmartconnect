@@ -1,5 +1,9 @@
 # Releasing smartconnect-linux
 
+See [Release cadence and implementation timeline](release-cadence.md) for **when** to cut a
+release (cooldowns, prerelease soak, two-week train rhythm, and hotfix rules). This page covers the
+build, rehearsal, publication, and rollback mechanics.
+
 GitHub Actions builds four x86-64 release targets from the chosen commit
 (AppImage, Arch Linux `.pkg.tar.zst`, Fedora 44 `.rpm`, and Debian 13 `.deb`),
 runs the locked Rust checks, Gitleaks secret scanning, packaging/Python/shell

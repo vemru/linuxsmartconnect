@@ -45,6 +45,26 @@ jobs:
             args+=(--tag "$GITHUB_REF_NAME")
           fi
           python3 .github/scripts/release_metadata.py "${args[@]}" --notes "$RUNNER_TEMP/release-notes.md"
+      - name: Warn on recent stable release
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            current_ts=$(git for-each-ref --format='%(creatordate:unix)' "refs/tags/$GITHUB_REF_NAME")
+            if [[ "$current_ts" =~ ^[0-9]+$ ]]; then
+              prev_tag=$(git for-each-ref --sort=-creatordate --format='%(creatordate:unix) %(refname:short)' 'refs/tags/v*' \
+                | awk -v cur="$GITHUB_REF_NAME" -v cur_ts="$current_ts" '$2 != cur && $1 <= cur_ts && $2 ~ /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/ { print; exit }')
+              if [[ -n "$prev_tag" ]]; then
+                prev_ts=${prev_tag%% *}
+                prev_name=${prev_tag#* }
+                elapsed=$((current_ts - prev_ts))
+                if (( elapsed >= 0 && elapsed < 86400 )); then
+                  hours=$((elapsed / 3600))
+                  echo "::warning::Stable tag $GITHUB_REF_NAME is ${hours}h after $prev_name (less than the 24h cooldown in docs/release-cadence.md). Confirm this is an intentional hotfix."
+                fi
+              fi
+            fi
+          fi
 
   quality:
     needs: metadata
