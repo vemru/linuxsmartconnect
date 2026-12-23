@@ -198,7 +198,9 @@ impl NfsServer {
     pub async fn serve(self, listener: TcpListener) -> Result<()> {
         // One base context (shared VFS + a single file-handle generation + transaction tracker);
         // cloned per connection so handles stay valid across the phone's connections.
-        let base = RPCContext::test_ctx(&self.export_label, self.vfs.clone());
+        let base = RPCContext::test_ctx(&self.export_label, self.vfs.clone())
+            .await
+            .context("initializing the NFS file system context")?;
         // Our real root handle ([generation][root id]); the router maps the phone's all-zero root
         // handle onto it.
         let root_fh: Arc<[u8]> = Arc::from(base.root_dir().data.as_ref());
@@ -368,13 +370,13 @@ mod zero_root_tests {
         frag
     }
 
-    #[test]
-    fn our_wire_handles_are_64_bytes() {
+    #[tokio::test]
+    async fn our_wire_handles_are_64_bytes() {
         // The phone rejects any handle that isn't 0 or 64 bytes long.
         let dir = std::env::temp_dir().join(format!("scf-fh-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let vfs = Arc::new(ReadOnlyAdapter::new(LocalFs::new(dir.clone()).unwrap()));
-        let ctx = RPCContext::test_ctx("/PhoneShare", vfs);
+        let ctx = RPCContext::test_ctx("/PhoneShare", vfs).await.unwrap();
         assert_eq!(ctx.root_dir().data.len(), ZERO_ROOT_LEN);
         std::fs::remove_dir_all(&dir).ok();
     }

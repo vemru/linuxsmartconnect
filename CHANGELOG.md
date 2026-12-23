@@ -8,6 +8,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The
 
 ## [Unreleased]
 
+### Fixed
+
+- Limit incoming NFSv3 RPC records on the PC file-sharing server to 256 fragments (nfs3 0.12 stack).
+
 ## [0.5.2] - 2026-12-23
 
 ### Security

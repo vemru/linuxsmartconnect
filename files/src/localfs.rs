@@ -29,20 +29,69 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use nfs3_server::fs_util::metadata_to_fattr3;
-use nfs3_server::nfs3_types::nfs3::{fattr3, filename3, nfspath3, nfsstat3};
-use nfs3_server::nfs3_types::xdr_codec::Opaque;
+use bytes::Bytes;
+
+use nfs3_server::nfs3_types::nfs3::{
+    fattr3, fileid3, filename3, ftype3, nfspath3, nfsstat3, nfstime3, specdata3,
+};
+use nfs3_server::nfs3_types::xdr_codec::{BoundedOpaque, Opaque};
 use nfs3_server::vfs::{
-    DirEntryPlus, FileHandle, NextResult, NfsReadFileSystem, ReadDirPlusIterator,
+    DirEntryPlus, FileHandle, FileHandleBytes, NextResult, NfsReadFileSystem, ReadDirPlusIterator,
 };
 
 /// The root directory is always inode 1.
 const ROOT_ID: u64 = 1;
+
+/// `nfs3_server::fs_util::metadata_to_fattr3` is deprecated since 0.12 (the crate asks backends to
+/// own their attribute mapping), so this keeps the same mapping locally.
+fn to_nfstime3(time: std::io::Result<SystemTime>) -> nfstime3 {
+    match time {
+        Ok(time) => time.try_into().unwrap_or_default(),
+        Err(_) => nfstime3::default(),
+    }
+}
+
+pub(crate) fn metadata_to_fattr3(fileid: fileid3, meta: &std::fs::Metadata) -> fattr3 {
+    let file_type = meta.file_type();
+    let type_ = if file_type.is_dir() {
+        ftype3::NF3DIR
+    } else if file_type.is_symlink() {
+        ftype3::NF3LNK
+    } else if file_type.is_block_device() {
+        ftype3::NF3BLK
+    } else if file_type.is_char_device() {
+        ftype3::NF3CHR
+    } else if file_type.is_fifo() {
+        ftype3::NF3FIFO
+    } else if file_type.is_socket() {
+        ftype3::NF3SOCK
+    } else {
+        ftype3::NF3REG
+    };
+    let size = meta.len();
+    fattr3 {
+        type_,
+        // Match the previous fs_util mapping: always expose the owner-write bit so a file we
+        // cannot write to still reports a usable mode (writes are refused by ReadOnlyAdapter).
+        mode: (meta.mode() | 0x80) & 0x1ff,
+        nlink: meta.nlink().try_into().unwrap_or(u32::MAX),
+        uid: meta.uid(),
+        gid: meta.gid(),
+        size,
+        used: size,
+        rdev: specdata3::default(),
+        fsid: 0,
+        fileid,
+        atime: to_nfstime3(meta.accessed()),
+        mtime: to_nfstime3(meta.modified()),
+        ctime: to_nfstime3(meta.created()),
+    }
+}
 
 /// Bytes of our part of a file handle. `nfs3_server` prefixes every handle with its 8-byte
 /// generation number, so handles on the wire are exactly 64 bytes.
@@ -72,8 +121,8 @@ impl FileHandle for PhoneHandle {
         HANDLE_LEN
     }
 
-    fn as_bytes(&self) -> &[u8] {
-        &self.0
+    fn as_bytes(&self) -> FileHandleBytes<'_> {
+        BoundedOpaque::from_array(&self.0).into()
     }
 
     fn from_bytes(bytes: &[u8]) -> Option<Self> {
@@ -271,7 +320,7 @@ impl NfsReadFileSystem for LocalFs {
         id: &PhoneHandle,
         offset: u64,
         count: u32,
-    ) -> Result<(Vec<u8>, bool), nfsstat3> {
+    ) -> Result<(Bytes, bool), nfsstat3> {
         let path = self.path_of(id.as_u64())?;
         let meta = std::fs::symlink_metadata(&path).map_err(|_| nfsstat3::NFS3ERR_NOENT)?;
         if meta.is_dir() {
@@ -286,7 +335,7 @@ impl NfsReadFileSystem for LocalFs {
         // fstat the object we actually opened (not the path we stat'ed a moment ago).
         let len = f.metadata().map_err(|_| nfsstat3::NFS3ERR_IO)?.len();
         if offset >= len {
-            return Ok((Vec::new(), true));
+            return Ok((Bytes::new(), true));
         }
         f.seek(SeekFrom::Start(offset))
             .map_err(|_| nfsstat3::NFS3ERR_IO)?;
@@ -303,7 +352,7 @@ impl NfsReadFileSystem for LocalFs {
         }
         buf.truncate(filled);
         let eof = offset + filled as u64 >= len;
-        Ok((buf, eof))
+        Ok((Bytes::from(buf), eof))
     }
 
     async fn readdirplus(
@@ -1443,10 +1492,10 @@ mod tests {
 
         // read respects offset/count and flags EOF.
         let (bytes, eof) = fs.read(&a, 0, 5).await.unwrap();
-        assert_eq!(&bytes, b"hello");
+        assert_eq!(bytes.as_ref(), b"hello");
         assert!(!eof);
         let (bytes, eof) = fs.read(&a, 6, 100).await.unwrap();
-        assert_eq!(&bytes, b"world");
+        assert_eq!(bytes.as_ref(), b"world");
         assert!(eof);
 
         // descend into the subdirectory, then `..` returns to the root.
