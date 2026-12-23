@@ -92,6 +92,8 @@ jobs:
         run: |
           shellcheck -x -P SCRIPTDIR packaging/*.sh packaging/appimage/*.sh packaging/{arch,fedora,debian}/build-in-container.sh packaging/smartconnect-{send,share}
           shellcheck -s bash packaging/arch/{PKGBUILD,smartconnect-linux.install}
+      - name: Test AppImage rollback and retry
+        run: bash tests/test_appimage_rollback.sh
       - name: Test smartconnect-share
         run: bash tests/test_smartconnect_share.sh
       - name: Test web-install
@@ -215,6 +217,26 @@ jobs:
             docker.io/library/fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e \
             sh /src/packaging/fedora/build-in-container.sh
           test -s "dist-fedora/$RPM_PKG"
+      - name: Prepare isolated RPM signer
+        run: |
+          docker build -t smartconnect-rpm-signer - <<'EOF'
+          FROM docker.io/library/fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e
+          RUN dnf -y install rpm-sign gnupg2
+          EOF
+      - name: Sign and verify Fedora RPM
+        env:
+          SIGNING_KEY: ${{ github.event_name == 'push' && secrets.RPM_SIGNING_KEY || '' }}
+        run: |
+          mode=rehearsal
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            mode=release
+            test -n "$SIGNING_KEY" || { echo "::error::Missing RPM_SIGNING_KEY"; exit 1; }
+            cp packaging/fedora/RPM-GPG-KEY-smartconnect-linux dist-fedora/key.asc
+          fi
+          printf '%s\n' "$SIGNING_KEY" | docker run --rm -i --network none \
+            -v "$PWD/packaging/fedora/sign-rpm.sh:/sign.sh:ro" \
+            -v "$PWD/dist-fedora:/pkg" smartconnect-rpm-signer \
+            bash /sign.sh "/pkg/$RPM_PKG" /pkg/key.asc "$mode"
       - name: Smoke-test Fedora 44 RPM install
         run: |
           docker run --rm \
@@ -222,7 +244,9 @@ jobs:
             -v "$PWD/dist-fedora:/pkg:ro" \
             docker.io/library/fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e \
             bash -euo pipefail -c '
-              dnf -y install "/pkg/$RPM_PKG" >/dev/null
+              rpmkeys --import /pkg/key.asc
+              rpmkeys --define "_pkgverify_level all" --checksig "/pkg/$RPM_PKG"
+              dnf -y --setopt=localpkg_gpgcheck=1 install "/pkg/$RPM_PKG" >/dev/null
               pkg_ver="$(rpm -q --qf "%{VERSION}" smartconnect-linux)"
               expected_ver="$(printf "%s" "$VERSION" | sed "s/-/~/")"
               test "$pkg_ver" = "$expected_ver" || { echo "Expected $expected_ver, got $pkg_ver" >&2; exit 1; }

@@ -45,6 +45,7 @@ pub struct Ui {
     views: adw::ViewStack,
     navigation: crate::navigation::Navigation,
     palette: RefCell<Option<Rc<crate::palette::CommandPalette>>>,
+    update_dialog: RefCell<Option<Rc<crate::update_ui::UpdateDialog>>>,
     device: DeviceMenu,
     /// The "service isn't running" page (with the last device and a Start button).
     down: DownPage,
@@ -102,6 +103,8 @@ struct State {
     down_wallpaper: Option<String>,
     /// "Start service" was pressed and `Daemon::ensure_running` is in flight.
     service_starting: bool,
+    /// Latest update metadata discovered by a background or manual check.
+    available_update: Option<(crate::update::ReleaseInfo, crate::update::InstallKind)>,
 }
 
 /// What the Phone page shows: the live phone, the last one while it is away, or the pairing prompt.
@@ -382,6 +385,7 @@ impl Ui {
             views: views.clone(),
             navigation,
             palette: RefCell::default(),
+            update_dialog: RefCell::default(),
             device,
             down: down_page,
             phone,
@@ -446,6 +450,12 @@ impl Ui {
                 Some("diagnostics") => ui.diagnostics.run_checks(),
                 Some("settings") => ui.settings.load_features(),
                 _ => {}
+            }
+        });
+        let weak = Rc::downgrade(&ui);
+        ui.navigation.connect_update_clicked(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.open_update_dialog();
             }
         });
         let weak = Rc::downgrade(&ui);
@@ -684,6 +694,20 @@ impl Ui {
             }
             glib::ControlFlow::Continue
         });
+        // Check for updates quietly after launch when enabled and due (at most once a day).
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_seconds_local_once(8, move || {
+            let Some(ui) = weak.upgrade() else { return };
+            ui.maybe_auto_check_updates();
+            let weak = Rc::downgrade(&ui);
+            glib::timeout_add_seconds_local(3600, move || {
+                let Some(ui) = weak.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                ui.maybe_auto_check_updates();
+                glib::ControlFlow::Continue
+            });
+        });
     }
 
     /// "Start service" (the not-running page or the device menu): the same path as opening the app —
@@ -869,9 +893,217 @@ impl Ui {
 
         page.add(&webcam_group);
 
+        // Updates & About Preferences
+        let updates_group = adw::PreferencesGroup::builder()
+            .title("Updates")
+            .description("Check GitHub Releases for newer versions of Smart Connect")
+            .build();
+        let current_row = adw::ActionRow::builder()
+            .title(format!("Version {}", crate::update::CURRENT_VERSION))
+            .subtitle("Detecting installation type…")
+            .build();
+        current_row.add_prefix(&gtk::Image::from_icon_name(
+            "software-update-available-symbolic",
+        ));
+        let check_btn = gtk::Button::builder()
+            .label("Check for Updates")
+            .valign(gtk::Align::Center)
+            .build();
+        current_row.add_suffix(&check_btn);
+        updates_group.add(&current_row);
+
+        let row_weak = current_row.downgrade();
+        glib::spawn_future_local(async move {
+            if let Ok(kind) = gio::spawn_blocking(crate::update::detect_install_kind).await {
+                if let Some(row) = row_weak.upgrade() {
+                    row.set_subtitle(kind.label());
+                }
+            }
+        });
+
+        let auto_check = adw::SwitchRow::builder()
+            .title("Check for updates automatically")
+            .subtitle("Look for a new stable release once a day in the background")
+            .active(prefs::load().update.auto_check)
+            .build();
+        let weak = Rc::downgrade(self);
+        auto_check.connect_active_notify(move |row| {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut p = prefs::load();
+            p.update.auto_check = row.is_active();
+            if let Err(e) = prefs::save(&p) {
+                ui.toast(&format!("Could not save update preference: {e}"));
+            }
+        });
+        updates_group.add(&auto_check);
+
+        let include_pre = adw::SwitchRow::builder()
+            .title("Include prerelease versions")
+            .subtitle("Offer alpha, beta, and release-candidate builds")
+            .active(prefs::load().update.include_prereleases)
+            .build();
+        let weak = Rc::downgrade(self);
+        include_pre.connect_active_notify(move |row| {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut p = prefs::load();
+            p.update.include_prereleases = row.is_active();
+            p.update.skipped_version.clear();
+            p.update.last_checked = 0;
+            if let Err(e) = prefs::save(&p) {
+                ui.toast(&format!("Could not save update preference: {e}"));
+            } else {
+                ui.set_available_update(None);
+            }
+        });
+        updates_group.add(&include_pre);
+
+        let releases_row = adw::ActionRow::builder()
+            .title("GitHub Releases")
+            .subtitle("View release notes and downloads")
+            .activatable(true)
+            .build();
+        releases_row.add_suffix(&gtk::Image::from_icon_name("external-link-symbolic"));
+        let weak = Rc::downgrade(self);
+        releases_row.connect_activated(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                gtk::UriLauncher::new(crate::update::RELEASES_PAGE_URL).launch(
+                    Some(&ui.window),
+                    gio::Cancellable::NONE,
+                    |_| {},
+                );
+            }
+        });
+        updates_group.add(&releases_row);
+        page.add(&updates_group);
+
         let dialog = adw::PreferencesDialog::new();
+        let dialog_weak = dialog.downgrade();
+        let weak = Rc::downgrade(self);
+        check_btn.connect_clicked(move |_| {
+            if let Some(d) = dialog_weak.upgrade() {
+                d.close();
+            }
+            if let Some(ui) = weak.upgrade() {
+                ui.check_and_show_updates();
+            }
+        });
         dialog.add(&page);
         dialog.present(Some(&self.window));
+    }
+
+    fn set_available_update(
+        &self,
+        next: Option<(crate::update::ReleaseInfo, crate::update::InstallKind)>,
+    ) {
+        match &next {
+            Some((rel, _)) => self
+                .navigation
+                .set_update_banner(Some(&rel.version.display())),
+            None => self.navigation.set_update_banner(None),
+        }
+        self.state.borrow_mut().available_update = next;
+    }
+
+    fn maybe_auto_check_updates(self: &Rc<Self>) {
+        let mut settings = prefs::load();
+        let p = &mut settings.update;
+        let now = crate::update::now_secs();
+        let due = p.check_due(now);
+        let include_pre = p.include_prereleases;
+        if due {
+            // Rate-limit failures as well as successful checks.
+            p.last_checked = now;
+            let _ = prefs::save(&settings);
+        }
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let res = gio::spawn_blocking(move || {
+                crate::update::cleanup_stale_downloads();
+                if !due {
+                    return None;
+                }
+                let kind = crate::update::detect_install_kind();
+                match crate::update::check_for_updates(include_pre) {
+                    Ok(release) => Some(Ok((kind, release))),
+                    Err(e) => Some(Err(e)),
+                }
+            })
+            .await;
+            let Some(ui) = weak.upgrade() else { return };
+            match res {
+                Ok(Some(Ok((kind, release)))) => {
+                    let prefs_now = prefs::load();
+                    if !prefs_now.update.auto_check
+                        || prefs_now.update.include_prereleases != include_pre
+                    {
+                        return;
+                    }
+
+                    if release.version > crate::update::Version::current()
+                        && release.version.tag() != prefs_now.update.skipped_version
+                    {
+                        ui.set_available_update(Some((release, kind)));
+                    }
+                }
+                Ok(Some(Err(e))) => {
+                    eprintln!("smartconnect-gui: background update check failed: {e}");
+                }
+                _ => {}
+            }
+        });
+    }
+
+    pub fn check_and_show_updates(self: &Rc<Self>) {
+        self.open_update_dialog_with(None);
+    }
+
+    fn open_update_dialog(self: &Rc<Self>) {
+        let cached = self.state.borrow().available_update.clone();
+        self.open_update_dialog_with(cached);
+    }
+
+    fn open_update_dialog_with(
+        self: &Rc<Self>,
+        cached: Option<(crate::update::ReleaseInfo, crate::update::InstallKind)>,
+    ) {
+        if self.update_dialog.borrow().is_some() {
+            return;
+        }
+        let weak_banner = Rc::downgrade(self);
+        let on_banner: crate::update_ui::BannerCallback = Rc::new(move |next| {
+            if let Some(ui) = weak_banner.upgrade() {
+                ui.set_available_update(next);
+            }
+        });
+        let weak_restart = Rc::downgrade(self);
+        let on_restart: crate::update_ui::RestartCallback = Rc::new(move |target| {
+            if let Some(ui) = weak_restart.upgrade() {
+                ui.restart_after_update(&target);
+            }
+        });
+        let weak_closed = Rc::downgrade(self);
+        let on_closed: Rc<dyn Fn()> = Rc::new(move || {
+            if let Some(ui) = weak_closed.upgrade() {
+                ui.update_dialog.take();
+            }
+        });
+        let dialog = crate::update_ui::UpdateDialog::open(
+            &self.window,
+            &self.toasts,
+            cached,
+            on_banner,
+            on_restart,
+            on_closed,
+        );
+        self.update_dialog.replace(Some(dialog));
+    }
+
+    fn restart_after_update(self: &Rc<Self>, target: &Path) {
+        if let Err(e) = crate::update::spawn_delayed_restart(target) {
+            self.toast(&format!("Could not relaunch Smart Connect: {e}"));
+            return;
+        }
+        self.quit();
     }
 
     /// Adds or removes the XDG autostart entry behind the "Start at login" switch.

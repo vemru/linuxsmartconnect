@@ -22,6 +22,7 @@ BuildRequires:  gtk4-devel
 BuildRequires:  libadwaita-devel
 
 Requires:       avahi
+Requires:       /usr/bin/curl
 Requires:       dbus
 Requires:       gstreamer1
 Requires:       gstreamer1-plugins-base

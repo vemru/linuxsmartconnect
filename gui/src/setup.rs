@@ -226,7 +226,7 @@ pub fn firewall() -> Firewall {
     Firewall::Fine
 }
 
-fn desktop_has_polkit_agent() -> bool {
+pub(crate) fn desktop_has_polkit_agent() -> bool {
     std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| {
         d.split(':')
             .any(|p| matches!(p.to_ascii_lowercase().as_str(), "gnome" | "kde"))

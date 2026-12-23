@@ -22,6 +22,40 @@ pub struct Prefs {
     pub files: FilesPrefs,
     pub apps: AppsPrefs,
     pub webcam: WebcamPrefs,
+    pub update: UpdatePrefs,
+}
+
+/// Preferences for in-app update checking against GitHub Releases.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct UpdatePrefs {
+    /// Check for updates automatically at most once per day after launch.
+    pub auto_check: bool,
+    /// Include prerelease tags (alpha, beta, rc) when checking for updates.
+    pub include_prereleases: bool,
+    /// Release tag dismissed with "Skip This Version" (e.g. `"v0.5.2"`).
+    pub skipped_version: String,
+    /// Unix seconds when the last automatic attempt or successful manual check occurred.
+    pub last_checked: u64,
+}
+
+impl UpdatePrefs {
+    pub fn check_due(&self, now: u64) -> bool {
+        self.auto_check
+            && (self.last_checked > now
+                || now.saturating_sub(self.last_checked) >= crate::update::CHECK_INTERVAL_SECS)
+    }
+}
+
+impl Default for UpdatePrefs {
+    fn default() -> Self {
+        Self {
+            auto_check: true,
+            include_prereleases: false,
+            skipped_version: String::new(),
+            last_checked: 0,
+        }
+    }
 }
 
 /// Choices for the phone-as-webcam feature.
@@ -468,6 +502,29 @@ mod tests {
         p.display.audio = true;
         let back: Prefs = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
         assert_eq!(back, p);
+    }
+
+    #[test]
+    fn background_checks_respect_interval_clock_and_opt_out() {
+        let mut prefs = UpdatePrefs {
+            last_checked: 100,
+            ..Default::default()
+        };
+        let next = 100 + crate::update::CHECK_INTERVAL_SECS;
+        assert!(!prefs.check_due(next - 1));
+        assert!(prefs.check_due(next));
+        assert!(prefs.check_due(99));
+        prefs.auto_check = false;
+        assert!(!prefs.check_due(next));
+    }
+
+    #[test]
+    fn update_prefs_default_when_missing() {
+        let p: Prefs = serde_json::from_str("{}").unwrap();
+        assert!(p.update.auto_check);
+        assert!(!p.update.include_prereleases);
+        assert!(p.update.skipped_version.is_empty());
+        assert_eq!(p.update.last_checked, 0);
     }
 
     #[test]

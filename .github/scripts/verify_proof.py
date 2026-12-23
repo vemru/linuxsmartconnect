@@ -45,7 +45,7 @@ RELEASE_REQUIRED = {
     ),
     "build-appimage": ("Test web-install", "Build the x86-64 AppImage", "Smoke-test and stage AppImage"),
     "build-arch": ("Build Arch Linux package", "Smoke-test Arch package install"),
-    "build-fedora": ("Build Fedora 44 RPM", "Smoke-test Fedora 44 RPM install"),
+    "build-fedora": ("Build Fedora 44 RPM", "Sign and verify Fedora RPM", "Smoke-test Fedora 44 RPM install"),
     "build-debian": ("Build Debian 13 .deb", "Smoke-test Debian 13 .deb install"),
 }
 

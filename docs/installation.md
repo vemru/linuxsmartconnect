@@ -70,13 +70,13 @@ Set `PREFIX` to choose where the installer puts executable links.
 ## Release packages
 
 Download your package and `SHA256SUMS` from the [same release](https://github.com/vemru/linuxsmartconnect/releases).
-The examples below use version 0.5.1. For a newer release, use its exact filename.
+The examples below use version 0.5.2. For a newer release, use its exact filename.
 
 | Distribution | Asset | Install |
 |---|---|---|
-| Arch Linux | `smartconnect-linux-0.5.1-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./smartconnect-linux-0.5.1-1-x86_64.pkg.tar.zst` |
-| Fedora 44 | `smartconnect-linux-0.5.1-1.fc44.x86_64.rpm` | `sudo dnf install ./smartconnect-linux-0.5.1-1.fc44.x86_64.rpm` |
-| Debian 13 (trixie) | `smartconnect-linux_0.5.1-1_amd64.deb` | `sudo apt install ./smartconnect-linux_0.5.1-1_amd64.deb` |
+| Arch Linux | `smartconnect-linux-0.5.2-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./smartconnect-linux-0.5.2-1-x86_64.pkg.tar.zst` |
+| Fedora 44 | `smartconnect-linux-0.5.2-1.fc44.x86_64.rpm` | [Verify the signing key](#fedora-rpm-signing-key) |
+| Debian 13 (trixie) | `smartconnect-linux_0.5.2-1_amd64.deb` | `sudo apt install ./smartconnect-linux_0.5.2-1_amd64.deb` |
 
 Before installing, run this in the download directory. Confirm the exact package filename appears with an `OK` result.
 
@@ -87,7 +87,7 @@ sha256sum --ignore-missing --check SHA256SUMS
 All three packages install the binaries to `/usr/bin`, the systemd user unit to
 `/usr/lib/systemd/user/smartconnectd.service`, desktop launchers and icon, and a copy of the
 Noctalia plugin under `/usr/share/smartconnect-linux/noctalia-plugin/smart-connect`. On Arch
-prereleases, the package filename omits the hyphen (e.g. `0.5.1rc.1` for `v0.5.1-rc.1`).
+prereleases, the package filename omits the hyphen (e.g. `0.5.2rc.1` for `v0.5.2-rc.1`).
 
 After installing, enable the daemon for your user and pair:
 
@@ -99,6 +99,24 @@ smartconnectd pair
 On Fedora 44, default repositories may not include an H.264 decoder (`vah264dec` or `avdec_h264`);
 see [Fedora (untested)](#fedora-untested) if video stays blank. Use either a native package or
 `install.sh`, not both.
+
+### Fedora RPM signing key
+
+Starting with v0.5.2, import the project key once before installing a Fedora RPM.
+This trusts the key system-wide. Compare its fingerprint with
+`52DD B371 5180 24D8 194B EDE2 9A7D C601 DFDB 1446`. The older v0.5.1 RPM is unsigned.
+Use the signed package to upgrade from that version.
+
+```bash
+curl -qfsSL https://raw.githubusercontent.com/vemru/linuxsmartconnect/v0.5.2/packaging/fedora/RPM-GPG-KEY-smartconnect-linux -o RPM-GPG-KEY-smartconnect-linux &&
+echo '8160cecfc71d01520a026c875338e7e0163c8357c5d1290e0b8d19d6c690db56  RPM-GPG-KEY-smartconnect-linux' | sha256sum -c - &&
+sudo rpmkeys --import ./RPM-GPG-KEY-smartconnect-linux &&
+rpmkeys --define '_pkgverify_level all' --checksig ./smartconnect-linux-0.5.2-1.fc44.x86_64.rpm &&
+sudo dnf --setopt=localpkg_gpgcheck=1 install ./smartconnect-linux-0.5.2-1.fc44.x86_64.rpm
+```
+
+After installation, use **Preferences → Updates** for subsequent releases. If a signature
+check fails, stop and verify the package and key before retrying.
 
 ## What you need
 
@@ -567,7 +585,35 @@ echo 'options v4l2loopback devices=1 video_nr=10 card_label="Phone Camera" exclu
 
 ## Updating and uninstalling
 
-Updating:
+### In-app updates (`smartconnect-gui`)
+
+`smartconnect-gui` checks GitHub Releases for newer versions once a day in the background (requires
+`curl` on `PATH`; configurable in **Preferences → Updates**, or trigger manually with `Ctrl+K` →
+**Check for Updates**). When an update is available, a banner appears at the top of the window with
+release notes, **Skip This Version**, and an install path matched to your installation:
+
+- **AppImage (installed to `~/.local/opt/smartconnect-linux`):** downloads the new AppImage and
+  `SHA256SUMS`, verifies the SHA-256 digest, runs `--install` without requiring a password, and
+  offers **Restart Now**.
+- **AppImage (portable):** downloads and verifies the new AppImage beside the current file and
+  keeps the previous version for rollback. Official versioned files stay alongside the new
+  file. A custom filename is replaced atomically after saving a hard link with the suffix
+  `.before-<new-version>`. Existing destinations and backups are never overwritten. If the
+  filesystem lacks hard links, download the release manually.
+- **Native release packages (Arch, Fedora 44, Debian 13 on x86-64):** downloads and verifies the
+  matching package against `SHA256SUMS`, then offers **Install Update** (via `pkexec` when a polkit
+  authentication agent is detected) and **Copy Install Command** (for terminals or immutable
+  `rpm-ostree` desktops). Both paths copy the package into a private temporary directory
+  and check its digest again after authorization. The package manager still applies its
+  own signature and dependency policies.
+- **Source installs and unsupported architectures/releases:** links to the GitHub Release page and
+  provides the `git pull && ./packaging/install.sh --enable` command for `~/.local/bin` installs.
+
+Release packages declare `curl` so update checks work out of the box (Arch: `curl`, Fedora:
+`/usr/bin/curl`, Debian: `curl`). Prerelease tags (`alpha`, `beta`, `rc`) are hidden unless
+**Include prerelease versions** is enabled in Preferences.
+
+### Updating from the command line
 
 ```sh
 git pull

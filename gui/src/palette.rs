@@ -151,6 +151,18 @@ pub const ACTIONS: &[PaletteAction] = &[
             ui.views().set_visible_child_name("settings");
         },
     },
+    PaletteAction {
+        id: "check_updates",
+        title: "Check for Updates",
+        subtitle: "Check GitHub Releases for a newer Smart Connect version",
+        icon: "software-update-available-symbolic",
+        keywords: &["update", "upgrade", "version", "release", "check"],
+        feature_req: None,
+        run: |ui| {
+            ui.present();
+            ui.check_and_show_updates();
+        },
+    },
 ];
 
 /// Scores match quality: substring match with bonus, or sequential character match.

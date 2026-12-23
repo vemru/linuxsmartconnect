@@ -192,7 +192,7 @@ Notes:
   install its GStreamer and VA-API driver packages if `gst-inspect-1.0` shows no `vah264dec` or
   `avdec_h264`; blank video after a successful pairing is the usual symptom.
 - Prebuilt RPM:
-  `sudo dnf install ./smartconnect-linux-<version>-1.fc44.x86_64.rpm`, then
+  [import the release key and verify the Fedora RPM](installation.md#fedora-rpm-signing-key), then
   `systemctl --user enable --now smartconnectd`. Use either the RPM or `install.sh`, not both.
 
 ### Debian and Ubuntu

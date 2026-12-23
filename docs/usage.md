@@ -98,6 +98,7 @@ Noctalia Shell on Arch Linux. Other phones, app versions and desktops may behave
 | Feature | Status | Notes |
 |---|---|---|
 | GTK app tray icon and background running | ✅ | A StatusNotifierItem with live status, webcam controls, window visibility, and connection state. |
+| In-app update checking and upgrades | 🟡 | Checks GitHub Releases daily (toggleable in **Preferences → Updates** or via `Ctrl+K` → **Check for Updates**), verifies downloads against `SHA256SUMS`, updates AppImages without a password, and downloads/verifies Arch, Fedora 44, and Debian 13 packages with `pkexec` or copyable commands. Requires `curl`. Native installation depends on local package policy. |
 
 ## Ways to drive it
 
@@ -118,9 +119,10 @@ Open **Smart Connect**. If this is the first connection, choose **Pair a phone**
 the instructions on the Phone page. For another phone, use the device menu in the header.
 When the service is offline, the app shows the last known device and offers **Start service**.
 
-In a narrow window, use the sidebar button at the top left. **Ctrl+K** opens action search.
+In a narrow window, use the sidebar button at the top left. **Ctrl+K** opens action search
+(including **Check for Updates**).
 Type part of the name, use the arrow keys to select an action, then press Enter to run it or
-Escape to cancel. **Ctrl+,** opens desktop preferences, including startup behavior.
+Escape to cancel. **Ctrl+,** opens desktop preferences, including startup behavior and update settings.
 
 | Shortcut | Page | What you can do |
 |---|---|---|
@@ -1270,12 +1272,14 @@ smartconnect-fex pull --host 192.168.1.30 --port 50000 --fingerprint <hex> [--to
 ### `smartconnect-gui`
 
 ```
-smartconnect-gui [--background]
+smartconnect-gui [--background] [--palette] [--version]
 ```
 
 | Option | Effect |
 |---|---|
 | `--background` | Start hidden: no window, only the [tray icon](#tray-icon-and-background-running). Used by the *Start at login* autostart entry. Launching the app again (without the flag) shows the window. |
+| `--palette` | Open the command palette launcher directly. |
+| `--version`, `-V` | Print the app version and exit. |
 
 The application ID is `dev.smartconnect.Linux`. It finds the daemon and the helpers it starts the
 same way the daemon does ([Installation](installation.md#how-the-programs-find-each-other)) —
