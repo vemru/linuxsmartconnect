@@ -134,7 +134,7 @@ Architecture: amd64
 Installed-Size: ${installed_size}
 Maintainer: smartconnect-linux contributors <noreply@github.com>
 Homepage: https://github.com/vemru/linuxsmartconnect
-Depends: ${shlib_deps}, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-nice, hicolor-icon-theme, python3, jq, procps
+Depends: ${shlib_deps}, curl, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-nice, hicolor-icon-theme, python3, jq, procps
 Recommends: avahi-daemon, avahi-utils, bluez, wl-clipboard, network-manager, fuse3, gstreamer1.0-gl, gstreamer1.0-libav, gstreamer1.0-pipewire, gstreamer1.0-plugins-ugly, xdg-utils, netcat-openbsd
 Description: Unofficial Linux peer for the Motorola Smart Connect phone app
  Pairing, notifications, clipboard sync, SMS, screen mirroring, app streaming,

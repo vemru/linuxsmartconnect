@@ -1,0 +1,50 @@
+name: Roll back or roll out a stable release
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Direction
+        required: true
+        type: choice
+        options: [rollback, rollout]
+      current:
+        description: Expected current Latest tag (vX.Y.Z)
+        required: true
+        type: string
+      target:
+        description: Published stable destination tag (vX.Y.Z)
+        required: true
+        type: string
+      dry_run:
+        description: Verify without moving Latest
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  change-channel:
+    if: github.repository == 'vemru/linuxsmartconnect' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: publish-tagged-release
+      queue: max
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check release files and switch Latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIRECTION: ${{ inputs.action }}
+          CURRENT: ${{ inputs.current }}
+          TARGET: ${{ inputs.target }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          args=()
+          if [[ "$DRY_RUN" != false ]]; then args+=(--dry-run); fi
+          python3 .github/scripts/release_channel.py "${args[@]}" -- "$DIRECTION" "$CURRENT" "$TARGET"

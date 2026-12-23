@@ -21,15 +21,20 @@ Actions checks (admin bypass unchanged).
    permitted to release. Scope publishing to `vemru/linuxsmartconnect`.
 3. Ensure the Actions policy permits built-in artifact uploads and the publish
    job's `contents: write`. On the public repository the provenance job also
-   needs `attestations: write` and `id-token: write`. No release token or provider
-   secret is required.
+   needs `attestations: write` and `id-token: write`. Store the dedicated, ASCII-armored, noninteractive RPM signing key in the
+   Actions secret `RPM_SIGNING_KEY`. Its public key must match
+   [the pinned project key](../packaging/fedora/RPM-GPG-KEY-smartconnect-linux).
+   Tagged builds sign offline before checksums and attestations. A missing or mismatched
+   key stops publication. Keep a secure backup and rotate the key before its expiry in
+   December 2029. Update the public key, fingerprint and digest in the installation guide
+   together when rotating.
 
 ## Rehearse without publishing
 
 The Release workflow must already be available on the default branch. Select
 the branch that contains the candidate commit. The candidate needs matching
 Cargo versions, `pkgver` and a dated changelog entry. Dispatch only builds
-downloadable Actions artifacts.
+downloadable Actions artifacts. Its RPM uses a disposable test key.
 
 ```bash
 gh workflow run release.yml --ref master
@@ -84,3 +89,15 @@ the build. On interrupted uploads, rerun the failed publish job so it can reuse
 the original workflow artifact. If a draft contains different bytes or an
 incomplete uploaded asset, inspect that draft before retrying. Published assets
 are never overwritten by the workflow.
+
+## Roll back or roll out an existing release
+
+Run **Roll back or roll out a stable release** on `master`. Select `rollback` for an older
+release or `rollout` for a newer one. Enter the current Latest tag and the desired target.
+Leave dry run enabled to validate the target, then repeat with dry run disabled to apply.
+The job checks the manifest against GitHub asset digests, refuses a stale current tag,
+serializes changes with publication and verifies the resulting Latest tag.
+
+This switches GitHub Latest and the stable update feed. It keeps tags and downloads intact.
+It cannot downgrade installed apps. For users already on a broken build, ship a higher
+patch version with the fix. Prerelease-enabled clients can still see older published builds.

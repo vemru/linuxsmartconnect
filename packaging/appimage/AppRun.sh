@@ -61,9 +61,13 @@ install_app() {
 	if [ -d "$opt_dir" ]; then
 		rm -rf "$opt_dir.old"
 		mv "$opt_dir" "$opt_dir.old"
+		# Restore the prior application tree if integration or service restart fails.
+		trap 'status=$?; trap - EXIT; if [ -d "$opt_dir.old" ]; then
+			if [ -d "$opt_dir" ]; then mv "$opt_dir" "$opt_dir.new"; fi
+			mv "$opt_dir.old" "$opt_dir"
+		fi; exit "$status"' EXIT
 	fi
 	mv "$opt_dir.new" "$opt_dir"
-	rm -rf "$opt_dir.old"
 
 	say "Linking the programs into $bin_dir"
 	mkdir -p "$bin_dir"
@@ -123,6 +127,8 @@ install_app() {
 		fi
 	fi
 
+	trap - EXIT
+	rm -rf "$opt_dir.old"
 	cat <<-EOF
 
 	Done. Open "Smart Connect" from your app launcher (or run $opt_dir/bin/smartconnect-gui).

@@ -8,8 +8,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-23
+
+### Security
+
+- Sign Fedora RPMs and require signature verification during in-app upgrades. [Verify the public key before installing](https://github.com/vemru/linuxsmartconnect/blob/v0.5.2/docs/installation.md#fedora-rpm-signing-key).
+- Keep the previous portable AppImage for recovery and verify native packages again after authorization.
+
 ### Added
 
+- Add in-app update checking and verified upgrades in `smartconnect-gui` (Preferences → Updates, `Ctrl+K` → Check for Updates, automatic daily background check with banner and skip/prerelease options, SHA-256 verification against `SHA256SUMS`, passwordless AppImage updates, and verified downloads with `pkexec` or terminal commands for Arch, Fedora 44, and Debian 13 packages).
+- Add `--version` / `-V` support to `smartconnect-gui`.
 - Add a [distribution support guide](docs/distributions.md) with a compatibility matrix, install instructions for Arch, Fedora, Debian/Ubuntu, openSUSE, immutable desktops and NixOS, and workarounds plus reasons for unsupported systems.
 
 ### Fixed
