@@ -22,6 +22,8 @@ pages go into detail.
 | [Control socket API](control-socket-api.md) | The full reference for `$XDG_RUNTIME_DIR/smartconnectd.sock`: every command, request and reply shapes, the `watch`/`subscribe` streams, errors, and examples with `socat` and `nc`. Also covers the stream host's socket. |
 | [Desktop measurements](performance.md) | Local benchmarks, replay instructions and test coverage. |
 | [Development](development.md) | Repository layout, building and testing the Cargo workspace, how helpers implement phone services through the relay, adding a new service, and debugging techniques. |
+| [Release cadence](release-cadence.md) | When to release vs. hold, cooldowns (1 stable tag / 24 h), prerelease soak, two-week train rhythm, and hotfix/rollback rules. |
+| [Releasing](releasing.md) | GitHub Actions build targets, rehearsals, tagging, RPM signing, publication, and channel rollback mechanics. |
 | [Protocol notes](protocol/README.md) | The Smart Connect wire protocol, one page per service. Facts are tagged OBSERVED or INFERRED. |
 
 Protocol pages by service:
