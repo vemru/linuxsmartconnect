@@ -6,12 +6,12 @@ This directory contains interface preview screenshots used across project docume
 
 | File | Size | Dimensions | Referenced In | Content Description |
 | :--- | :--- | :--- | :--- | :--- |
-| `main-page.png` | ~25 KB | 1000×760 | [README.md](../../README.md#camera_flash-interface-preview) | Phone overview: device status, battery level, quick actions, and notifications |
-| `apps-page.png` | ~36 KB | 1000×760 | [README.md](../../README.md#camera_flash-interface-preview) | App streaming page: generic AOSP/open-source Android apps launchable on Linux |
-| `display-page.png` | ~25 KB | 1000×760 | [README.md](../../README.md#camera_flash-interface-preview) | Cross Control & display streaming: mode cards and phone position diagram |
-| `files-page.png` | ~24 KB | 1000×760 | [README.md](../../README.md#camera_flash-interface-preview) | Wireless storage: phone storage mount, PC folder share, generic `/home/user/*` paths |
-| `timeline-page.png` | ~20 KB | 1000×760 | [README.md](../../README.md#camera_flash-interface-preview) | Activity timeline: searchable history of files, clipboard, notifications, and sessions |
-| `diagnostics-page.png` | ~22 KB | 1000×760 | [README.md](../../README.md#camera_flash-interface-preview) | Connection Doctor: sanitized system, firewall, and network health checks |
+| `main-page.png` | ~25 KB | 1000×760 | [README.md](../../README.md#what-you-can-do) | Phone overview: device status, battery level, quick actions, and notifications |
+| `apps-page.png` | ~36 KB | 1000×760 | [README.md](../../README.md#what-you-can-do) | App streaming page: generic AOSP/open-source Android apps launchable on Linux |
+| `display-page.png` | ~25 KB | 1000×760 | [README.md](../../README.md#what-you-can-do) | Cross Control & display streaming: mode cards and phone position diagram |
+| `files-page.png` | ~24 KB | 1000×760 | [README.md](../../README.md#what-you-can-do) | Wireless storage: phone storage mount, PC folder share, generic `/home/user/*` paths |
+| `timeline-page.png` | ~20 KB | 1000×760 | [README.md](../../README.md#what-you-can-do) | Activity timeline: searchable history of files, clipboard, notifications, and sessions |
+| `diagnostics-page.png` | ~22 KB | 1000×760 | [README.md](../../README.md#what-you-can-do) | Connection Doctor: sanitized system, firewall, and network health checks |
 
 ---
 

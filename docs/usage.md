@@ -47,7 +47,7 @@ Noctalia Shell on Arch Linux. Other phones, app versions and desktops may behave
 | Per-app notification mute | 🟡 | A mute toggle on each notification and a *Muted apps* list, in the GTK app and the Noctalia plugin. |
 | Incoming-call control | 🟡 | Calls are tracked in the daemon and published as `call` / `waiting` in the status object; `call_answer` / `call_end` answer, decline or hang up. Exactly one UI owns a call: `call_presenter` is `extension`, `gtk` or `notification`, chosen by long-lived registration (extension > gtk > notification). The GTK window has no minimize button; its X falls back to the notification. Verified with the phone's dialer (answer, decline, hang up); non-dialer apps, call waiting and video calls are untested. |
 | Clipboard text, both ways | ✅ | Password-manager copies are never sent to the phone. |
-| Clipboard images and files | ❌ | Protocol reconstructed ([file-exchange.md](protocol/file-exchange.md), [clipboard.md](protocol/clipboard.md)). |
+| Clipboard images | 🟡 | Single images both ways over [FileEx](protocol/clipboard.md#image-and-file-clips). General file clips are unsupported. |
 | SMS (read threads, send, mark read) | 🟡 | Control socket only, no UI yet. Needs enabling on the phone. |
 
 ### Mirroring and app streaming
@@ -302,15 +302,16 @@ wallpaper is saved to `$XDG_RUNTIME_DIR/smartconnectd/phone-wallpaper.jpg` (or `
 
 ## Clipboard
 
-Status: ✅ text both ways · ❌ images and files
+Status: ✅ text both ways · 🟡 single images · ❌ general file clips
 
 - Copy text on the phone and it is placed on the Linux clipboard (`wl-copy`).
 - Copy text on Linux and it is sent to the phone (`wl-paste --watch`; on GNOME, which lacks the
   data-control protocol, through Xwayland).
 - Copies that a password manager marks as sensitive are never sent to the phone.
 - Text longer than 100,000 characters is cut to that length.
-- When you copy files or screenshots on the phone, the daemon logs them as unsupported and ignores
-  them.
+- Copy a single image up to 10 MiB to sync it. For other files, use `smartconnectd send PATH`.
+- [Timeline](security.md#data-on-disk) can retain clipboard previews and notification text even
+  when session logging is off.
 
 This needs `WAYLAND_DISPLAY` in the daemon's environment, and either a compositor with the
 data-control protocol or (GNOME) Xwayland with `DISPLAY` set (see [Troubleshooting](troubleshooting.md#clipboard-doesnt-sync)).
@@ -1054,7 +1055,7 @@ notification actions are rate-limited.
 
 - ❌ Writing to the other side's storage: the phone's storage is read-only on the PC, and the
   phone can't create or change files in a shared PC folder (it can only delete them to the Trash).
-- ❌ Sending files from the PC to the phone (one-shot push), and files or images on the clipboard.
+- ❌ Copying arbitrary files via the clipboard. Use `smartconnectd send PATH` instead.
 
 ## Command-line reference
 
@@ -1064,11 +1065,13 @@ notification actions are rate-limited.
 smartconnectd [OPTIONS] [COMMAND]
 ```
 
-Without a command it runs the daemon. With a command it sends that command to the running daemon
-over the control socket and prints the JSON reply.
+Without a command it runs the daemon. Most commands use the control socket. Doctor and
+Timeline can also run offline.
 
 | Option | Default | Meaning |
 |---|---|---|
+| `--allow-public` | off | Accept connections from outside private and local address ranges. `SMARTCONNECT_ALLOW_PUBLIC=1` also enables this. |
+| `--uninstall` | off | Run the uninstall script if found. For native packages use the distribution package manager. |
 | `--port <PORT>` | `52020` | TCP port of the TLS WebSocket the phone connects to. It must be open in the firewall. |
 | `--ip <IP>` | auto | LAN address to put in pairing QRs and invites. Repeat for several. Default: every private IPv4 address except on container, VM and VPN interfaces. |
 | `--name <NAME>` | hostname | Name the phone shows for this PC. Saved in `identity.json`. |
@@ -1092,6 +1095,8 @@ over the control socket and prints the JSON reply.
 | `capabilities` | Print local feature capabilities matrix as JSON (features, status, reason, fix hint). |
 | `doctor [--json]` | Diagnose networking, avahi discovery, ports, firewall, Bluetooth, and dependencies. |
 | `feature <device> [<name> on\|off]` | Inspect or toggle per-device feature switches (clipboard, webcam, cross_control, etc.). |
+| `timeline [--json] [KIND]` | List recent activity. Use `timeline search WORDS` to search or `timeline clear` to delete all entries without confirmation. |
+| `send PATH…` | Offer files or directories to the connected phone. The CLI accepts `--device` but ignores it. |
 
 ### `smartconnect-mirror`
 
@@ -1322,7 +1327,7 @@ Read by `smartconnectd`. The helpers it starts inherit its environment, so their
 
 | Path | Contents |
 |---|---|
-| `~/.local/share/smartconnect-linux/` | State (mode 0700): `identity.json`, `cert.pem`, `key.pem`, `paired.json`, `pairing-qr.svg`, `phone-endpoints.json`, `notif-mute.json`, `screencast-token`, and `sessions/` with `--session-log`. See [Security](security.md#data-on-disk). |
+| `~/.local/share/smartconnect-linux/` | State (mode 0700): `identity.json`, `cert.pem`, `key.pem`, `paired.json`, `pairing-qr.svg`, `phone-endpoints.json`, `notif-mute.json`, `features.json`, `timeline.db`, `screencast-token`, and `sessions/` with `--session-log`. See [Security](security.md#data-on-disk). |
 | `~/.config/smartconnect-linux/display.json` | Phone-as-display settings, shared by the GTK app, the Noctalia plugin and `smartconnect-display`. |
 | `~/.config/smartconnect-linux/gui.json` | GTK app preferences. |
 | `$XDG_RUNTIME_DIR/smartconnectd.sock` | Daemon control socket. |

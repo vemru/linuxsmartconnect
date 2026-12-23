@@ -173,13 +173,13 @@ are absent there are still used on the wire.
 | id | Name | Windows advertises | Status in this project | Doc |
 |---|---|---|---|---|
 | 0 | Manager: handshake, pairing commit, disconnect | 3 / - | Implemented, verified on a device | [pairing-and-discovery.md](pairing-and-discovery.md) |
-| 1 | Session control for mirror, desktop and virtual-phone views | 10 / 2 | PC-started mirror implemented and verified; phone-started views (Screen share and Mobile desktop tiles, behind `--extra-tiles 1`) and the PC-started desktop view implemented, not verified | [mirroring.md](mirroring.md) |
-| 2 | File exchange ("fex" / FileEx) | 5 / 3 | The fex pull is implemented (used for service 17 app icons); service 2 offers themselves (clipboard images) not wired yet | [file-exchange.md](file-exchange.md#3-fex--fileex-service-2) |
+| 1 | Session control for mirror, desktop and virtual-phone views | 10 / 2 | PC-started mirror verified. Screen share and Mobile desktop are advertised by default. Mobile desktop has started from the phone | [mirroring.md](mirroring.md) |
+| 2 | File exchange ("fex" / FileEx) | 5 / 3 | App icons, image clips and direct file offers implemented | [file-exchange.md](file-exchange.md#3-fex--fileex-service-2) |
 | 3 | Webcam | 3 / 3 | Implemented and advertised; a live session and the front/back camera switch verified with a phone | [webcam.md](webcam.md) |
 | 5 | Notifications (apps on the phone's show list) | 2 / 2 | Implemented, verified | [notifications.md](notifications.md) |
 | 7 | Windows-internal (embedded web view and media plugins) | - / - | Not used on the phone link | - |
 | 8 | Web-view messages; the phone sends one while it shows a confirmation screen | - / - | Ignored | - |
-| 9 | Clipboard | 4 / 3 | Text implemented and verified; image/file clips recognised, not fetched yet | [clipboard.md](clipboard.md) |
+| 9 | Clipboard | 4 / 3 | Text implemented and verified; single-image transfers implemented, other file clips unsupported | [clipboard.md](clipboard.md) |
 | 10 | Display information for the phone's desktop mode | - / - | Not implemented | - |
 | 13 | Hotspot | 1 / 2 | Implemented, not verified on a device | [hotspot.md](hotspot.md) |
 | 15 | App Stream: WebRTC signalling for mirroring and per-app windows | 16 / 3 | Implemented, verified | [mirroring.md](mirroring.md), [app-streaming.md](app-streaming.md) |
@@ -190,7 +190,7 @@ are absent there are still used on the wire.
 | 20 | Unknown | 4 / 2 | - | - |
 | 21 | Unknown; Windows-side analysis labels it drag and drop (see 24) | 3 / 3 | - | - |
 | 22 | PC lock | 2 / 1 | Implemented | [pc-lock.md](pc-lock.md) |
-| 24 | Drag and drop (the phone's handler uses this id) | 2 / 3 | Not implemented; moves bytes over fex | [file-exchange.md](file-exchange.md#3-fex--fileex-service-2) |
+| 24 | Drag and drop (the phone's handler uses this id) | 2 / 3 | Incoming `cmd 1` shares handled; interactive drag and drop unsupported | [file-exchange.md](file-exchange.md#3-fex--fileex-service-2) |
 | 25 | Device status, feature-tile capabilities | 1 / - | Implemented, verified | [device-status-and-tiles.md](device-status-and-tiles.md) |
 | 26 | Cross Control ("Universal Control") | 1 / 2 | Implemented, verified | [cross-control.md](cross-control.md) |
 | 30 | Share Hub (`cmd 5001` MOUNT) | - / - | Documented, not used | [file-exchange.md](file-exchange.md#2-share-hub-control-plane-service-30--168) |

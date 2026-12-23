@@ -125,6 +125,7 @@ for line in watch:
 | [`pair`](#pair) | plain | no | `ok` + `message` + `qr` |
 | [`capabilities`](#capabilities) | plain / JSON | no | `ok` + `capabilities` |
 | [`doctor`](#doctor) | plain / JSON | no | `ok` + `report` |
+| [`send_file`](#send_file) | plain / JSON | yes | offer local files to the phone |
 | [`timeline`](#timeline) | plain / JSON | no | recent or matching activity in `items` |
 | [`feature`](#feature) | plain / JSON | no | `ok` + `device` + `features` / `ok` + `message` |
 | [`watch`](#watch) | JSON | no (frames flow while connected) | `{"ok":true,"message":"watching"}`, then frames and local events (stream) |
@@ -256,6 +257,12 @@ Sensitive features (`cross_control`, `storage_mount`, `folder_share`) default to
 → {"cmd":"feature.get","device":"default"}
 ← {"device":"default","features":{"appStreaming":true,"clipboard":false,"crossControl":false,"folderShare":false,"mirror":true,"notifications":true,"phoneDisplay":true,"storageMount":false,"webcam":true},"ok":true}
 ```
+
+### `send_file`
+
+Send `{"cmd":"send_file","paths":["/absolute/path/to/file"]}` to offer files or directories.
+Use absolute paths because the daemon resolves paths from its own working directory.
+A successful reply includes `taskId` and confirms the offer. The phone still has to fetch it.
 
 ### `timeline`
 
@@ -602,7 +609,7 @@ when unknown.
 | `pairingQr` | string or null | Path of the current pairing QR (SVG). Rewritten in place with every new token. |
 | `pcAddress` | string or null | This PC's address on the phone's network: the local address of the last verified phone connection. `null` until the first one; kept after a disconnect. The stream host and the phone display offer the phone WebRTC candidates on this address only (unless `SMARTCONNECT_ICE_ADDRESSES` is set). |
 | `phoneAddress` | string or null | The phone's IP address on the last verified connection (the WebSocket peer). `null` until the first one; kept after a disconnect. `smartconnect-fex fetch-app-icons` pulls the app icons from this address. |
-| `notifications` | array | Up to 30 recent phone notifications, newest first (see below). Kept in memory only. |
+| `notifications` | array | Up to 30 recent phone notifications, newest first (see below). The live list is in memory. [Timeline](security.md#data-on-disk) separately stores notification text except CallStyle. |
 | `call` | object, omitted when none | The main live call: the active one, else the one being answered, else the newest ringing one. |
 | `waiting` | object, omitted when none | A second live call (call waiting), same shape. |
 | `capabilities` | object or null | Local feature availability matrix evaluated across 9 features (see [`capabilities`](#capabilities)). Embedded in live status and pushed on change. |

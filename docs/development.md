@@ -29,7 +29,15 @@ smartconnect-linux/
 │   ├── invite.rs         pairing token and QR payload
 │   ├── pairing.rs        paired-phone store (paired.json)
 │   ├── proto.rs          envelope, advertised serviceVersions / caps / tile cap map
-│   ├── clipboard.rs      service 9 + wl-clipboard
+│   ├── clipboard.rs      service 9 text and image sync + wl-clipboard
+│   ├── fex_host.rs       FileEx downloads on the daemon TLS port
+│   ├── share.rs          incoming links, text and files
+│   ├── timeline.rs       searchable SQLite activity history
+│   ├── features.rs       per-device switches
+│   ├── capabilities.rs   local feature probes
+│   ├── doctor.rs         diagnostics
+│   ├── calls.rs          call state and actions
+│   ├── call_ui.rs         call presentation
 │   ├── notifications.rs  services 5/37 → org.freedesktop.Notifications, reply window
 │   ├── status.rs         phone status for front-ends
 │   ├── sms.rs            service 204 (+ 100)

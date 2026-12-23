@@ -8,6 +8,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The
 
 ## [Unreleased]
 
+### Added
+
+- Add a [distribution support guide](docs/distributions.md) with a compatibility matrix, install instructions for Arch, Fedora, Debian/Ubuntu, openSUSE, immutable desktops and NixOS, and workarounds plus reasons for unsupported systems.
+
+### Fixed
+
+- Correct Timeline privacy guidance, clipboard and file transfer support, default phone tiles, CLI and socket references, and screenshot links.
+
 ## [0.5.1] - 2026-12-23
 
 ### Added

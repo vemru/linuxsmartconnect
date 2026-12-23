@@ -4,8 +4,9 @@ This page covers what to install, how to build and install everything, how to ru
 systemd user service, which firewall ports to open, and how to set up the optional front-ends. The
 [README quick start](../README.md#installation) is the short version.
 
-- [AppImage](#appimage): portable single file, any distribution, nothing to build
+- [AppImage](#appimage): portable single file, x86-64 Linux with glibc, nothing to build
 - [Release packages](#release-packages): prebuilt Arch Linux (`.pkg.tar.zst`), Fedora 44 (`.rpm`), and Debian 13 (`.deb`) packages
+- [Distribution support](distributions.md): compatibility matrix, per-distribution steps, and why some systems are unsupported
 - [What you need](#what-you-need)
 - [Packages](#packages): [Arch Linux](#arch-linux), [Debian and Ubuntu](#debian-and-ubuntu-untested), [Fedora](#fedora-untested)
 - [System services](#system-services)
@@ -129,6 +130,10 @@ What each feature needs on the desktop side:
 | Sharing a PC folder with the phone | Inbound TCP 2049 in the [firewall](#firewall), or the port you pass to `smartconnect-files serve --port` (2049 is also the port of a running `nfs-server`). `gio` (from GLib, already there with GTK) for delete-to-Trash. Optional: `ffmpeg` for video thumbnails in the phone's Files tab. |
 
 ## Packages
+
+See [Linux distribution support](distributions.md) for the full support matrix (including
+openSUSE, immutable desktops, NixOS and unsupported systems) and what to do when your
+distribution isn't listed.
 
 ### Arch Linux
 
@@ -257,7 +262,7 @@ The repository is one Cargo workspace: the daemon is the root package, and `mirr
 ### `packaging/install.sh`
 
 ```sh
-git clone <repository-url> smartconnect-linux
+git clone https://github.com/vemru/linuxsmartconnect.git smartconnect-linux
 cd smartconnect-linux
 ./packaging/install.sh            # add --enable to also start the daemon as a service
 ```

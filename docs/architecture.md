@@ -341,7 +341,9 @@ flowchart LR
 ```
 
 The phone opens the clipboard with a negotiation message at the start of each connection, and the
-daemon only sends text after confirming it. Text crosses in both directions without acks. The last
+daemon only sends text after confirming it. Text crosses in both directions without acks.
+Single images use service 9 for signalling and FileEx for the bytes. The daemon serves
+outgoing offers on its existing TLS port. The last
 text that crossed the link is remembered so that the daemon's own `wl-copy` isn't sent back. See
 [clipboard](protocol/clipboard.md).
 
@@ -541,8 +543,8 @@ Permissions and contents are covered in [Security](security.md#data-on-disk).
   desktops, and two responders on one port would conflict.
 - **Only working services are advertised.** The phone draws a tile for every advertised service it
   supports. A tile with nothing behind it times out on the phone, or worse, triggers phone-side
-  actions such as tethering, so services are advertised only once their PC side works. Tiles whose
-  PC side isn't verified yet (Screen share, Mobile desktop) stay behind `--extra-tiles`.
+  actions such as tethering, so services are advertised only once their PC side works. Screen share and Mobile desktop
+  are advertised by default. Use `--extra-tiles` for experimental additions.
 - **One address for the media.** WebRTC candidates are limited to the address the phone's control
   connection already reached (`pcAddress`), because the phone tries every candidate it gets and
   spends its connection timeout on Docker, VPN and second-NIC addresses.

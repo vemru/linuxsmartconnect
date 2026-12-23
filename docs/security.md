@@ -33,6 +33,7 @@ security the phone offers, which limits what this project can change.
 | Direction | What | Protection |
 |---|---|---|
 | Inbound TCP 52020 (`--port`), **all interfaces** | TLS WebSocket for pairing, sessions (`/readyfor/`) and Connect-button triggers (`/readyfor/mdns`). | TLS 1.2/1.3 (rustls). A session needs a valid pairing token or a known phone id (see below). |
+| FileEx transfers | The same TLS listener serves outgoing files and clipboard images at `/websocket` and `/download`. Incoming transfers use the phone’s advertised port. | Offers can contain personal files or screenshots. The phone receives the PC certificate fingerprint with the offer. |
 | mDNS advert (`_readyformdns._tcp` via avahi) | TXT records: this run's salted device id, the PC name (`--name`), the certificate fingerprint (hex), static type fields, a timestamp. | Public on the LAN by design. The fingerprint is stable, so the PC can be recognised on the network across restarts. |
 | Outbound TCP to the phone's discovery port | One sealed invite when reconnecting over Wi-Fi. | AES-256-GCM sealing with the per-pair key. The phone's TLS certificate is throwaway and isn't checked. |
 | Bluetooth LE (Connect wake) | The PC scans, connects to the phone as a GATT central, writes one sealed invite and disconnects. | The same AES-GCM sealing. The adapter's power state is never changed. |
@@ -69,7 +70,7 @@ security the phone offers, which limits what this project can change.
 
 These are the kinds of things the Windows app allows too. A paired phone can:
 
-- push clipboard text into your Linux clipboard, and receive what you copy as text (password-manager
+- exchange clipboard text and supported images with your PC (password-manager
   copies marked sensitive are never sent);
 - show notifications on your desktop and receive the replies you type;
 - lock your session (the PC lock tile). It can't unlock it;
@@ -136,6 +137,8 @@ tightens them when it rewrites files left by older versions.
 | `pairing-qr.svg` | 0600 | The current pairing QR, with a live token | **Sensitive while the token is valid.** |
 | `identity.json` | 0600 | This PC's ids and display name | Identifying, not secret. |
 | `phone-endpoints.json` | 0600 | The phone's last LAN address and discovery port | Personal (network info). |
+| `features.json` | 0600 | Per-device feature settings | Contains device identifiers. |
+| `timeline.db` | 0600 requested | Session events, file names and paths, clipboard text previews (up to 80 bytes), and notification titles and bodies except CallStyle | **Sensitive.** Stored even with session logging off. |
 | `sessions/*.jsonl` | 0600, in a 0700 directory | Frame logs, only written with `--session-log` (see [below](#session-logs)) | **Personal**, with secrets redacted. |
 | `cert.pem` | umask (0644) | The public certificate | Public. |
 | `notif-mute.json` | umask (0644) | Package names you muted | Low. |
@@ -159,7 +162,13 @@ Elsewhere:
 | `~/.cache/smartconnect/apps.json` | The list of apps installed on your phone, work profile included | until deleted |
 | `~/.cache/smartconnect/mirror-host.log` | Stream host output when the GTK app started it | until deleted |
 | NetworkManager | A `SmartConnect-XXXX` Wi-Fi profile with its password while you use the Hotspot tile. Deleted when the phone stops the hotspot. | It stays if the daemon stops first. |
-| Memory only | Phone status, the last 30 notifications, the SMS cache | daemon lifetime |
+| Memory only | Live phone status, recent notification objects and SMS cache | daemon lifetime |
+
+**Timeline privacy.** The daemon prunes entries older than 30 days at startup. If it cannot
+open the database in the state directory, it tries its working directory, then memory.
+Keep the database out of bug reports. To remove all Timeline entries, use **Clear** in
+Timeline or run `smartconnectd timeline clear`. This also clears entries hidden by filters.
+Downloaded files stay on disk.
 
 ## Logging and redaction
 

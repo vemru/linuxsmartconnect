@@ -61,14 +61,16 @@ session, and both devices on the same Wi-Fi subnet. Local discovery uses Avahi.
 
 The project has been tested on a Motorola Edge 60 Stylus with Smart Connect 09.0.3.013
 and Arch Linux running niri 26.04 with Noctalia Shell. Display capture and input support
-vary by desktop.
+vary by desktop. See [Linux distribution support](docs/distributions.md) for the
+compatibility matrix, per-distribution install steps, and what to do on unsupported
+distributions.
 
 ### Build from source
 
 Install **Git**, **stable Rust and Cargo 1.96 or newer**, and the packages for your distribution.
 Follow the [system service setup](docs/installation.md#system-services) before building.
 
-[Arch Linux](docs/installation.md#arch-linux) · [Debian and Ubuntu](docs/installation.md#debian-and-ubuntu-untested) · [Fedora](docs/installation.md#fedora-untested)
+[Arch Linux](docs/installation.md#arch-linux) · [Debian and Ubuntu](docs/installation.md#debian-and-ubuntu-untested) · [Fedora](docs/installation.md#fedora-untested) · [All distributions](docs/distributions.md)
 
 ```bash
 git clone https://github.com/vemru/linuxsmartconnect.git
