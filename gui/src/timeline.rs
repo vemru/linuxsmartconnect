@@ -3,11 +3,15 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
 
 use crate::daemon::{self, TimelineItem};
+
+/// Pause after the last Timeline search keystroke before reloading history.
+const SEARCH_RELOAD_DELAY: Duration = Duration::from_millis(250);
 
 pub struct TimelinePage {
     toasts: adw::ToastOverlay,
@@ -21,6 +25,59 @@ pub struct TimelinePage {
     current_kind: RefCell<Option<String>>,
     current_search: RefCell<String>,
     request_generation: Cell<u64>,
+    search_debounce: RefCell<Option<glib::SourceId>>,
+    search_reloads: RefCell<SearchReloadCoalescer>,
+}
+
+/// Coalesces a burst of Timeline search edits into one reload.
+#[derive(Default)]
+struct SearchReloadCoalescer {
+    pending: bool,
+    #[cfg(test)]
+    reloads: usize,
+}
+
+impl SearchReloadCoalescer {
+    fn search_changed(&mut self) {
+        self.pending = true;
+    }
+
+    fn debounce_elapsed(&mut self) -> bool {
+        if !self.pending {
+            return false;
+        }
+        self.pending = false;
+        #[cfg(test)]
+        {
+            self.reloads += 1;
+        }
+        true
+    }
+
+    fn immediate_reload(&mut self) {
+        self.pending = false;
+        #[cfg(test)]
+        {
+            self.reloads += 1;
+        }
+    }
+
+    fn cancel_pending(&mut self) {
+        self.pending = false;
+    }
+
+    #[cfg(test)]
+    fn reloads(&self) -> usize {
+        self.reloads
+    }
+}
+
+fn should_clear_rows_on_reload_start(has_existing_rows: bool) -> bool {
+    !has_existing_rows
+}
+
+fn is_current_request(current: u64, reply_generation: u64) -> bool {
+    current == reply_generation
 }
 
 impl TimelinePage {
@@ -129,6 +186,8 @@ impl TimelinePage {
             current_kind: RefCell::new(None),
             current_search: RefCell::new(String::new()),
             request_generation: Cell::new(0),
+            search_debounce: RefCell::new(None),
+            search_reloads: RefCell::new(SearchReloadCoalescer::default()),
         });
         page.connect_signals();
 
@@ -144,7 +203,7 @@ impl TimelinePage {
         let weak = Rc::downgrade(self);
         self.refresh_btn.connect_clicked(move |_| {
             if let Some(page) = weak.upgrade() {
-                page.reload();
+                page.reload_now();
             }
         });
 
@@ -159,7 +218,7 @@ impl TimelinePage {
         self.search_entry.connect_search_changed(move |entry| {
             if let Some(page) = weak.upgrade() {
                 *page.current_search.borrow_mut() = entry.text().to_string();
-                page.reload();
+                page.schedule_search_reload();
             }
         });
 
@@ -167,13 +226,52 @@ impl TimelinePage {
         self.kind_dropdown.connect_selected_notify(move |dropdown| {
             if let Some(page) = weak.upgrade() {
                 *page.current_kind.borrow_mut() = kind_for_selection(dropdown.selected());
-                page.reload();
+                page.reload_now();
             }
         });
     }
 
     /// The parent calls this when the Timeline tab is first opened and on later visits.
     pub fn reload(self: &Rc<Self>) {
+        self.reload_now();
+    }
+
+    fn reload_now(self: &Rc<Self>) {
+        self.cancel_search_debounce();
+        self.search_reloads.borrow_mut().immediate_reload();
+        self.start_reload();
+    }
+
+    fn schedule_search_reload(self: &Rc<Self>) {
+        if !self.clear_btn.is_sensitive() {
+            return;
+        }
+        self.search_reloads.borrow_mut().search_changed();
+        self.cancel_search_timer();
+        let weak = Rc::downgrade(self);
+        let source = glib::timeout_add_local_once(SEARCH_RELOAD_DELAY, move || {
+            if let Some(page) = weak.upgrade() {
+                page.search_debounce.borrow_mut().take();
+                if page.search_reloads.borrow_mut().debounce_elapsed() {
+                    page.start_reload();
+                }
+            }
+        });
+        *self.search_debounce.borrow_mut() = Some(source);
+    }
+
+    fn cancel_search_timer(&self) {
+        if let Some(source) = self.search_debounce.borrow_mut().take() {
+            source.remove();
+        }
+    }
+
+    fn cancel_search_debounce(&self) {
+        self.cancel_search_timer();
+        self.search_reloads.borrow_mut().cancel_pending();
+    }
+
+    fn start_reload(self: &Rc<Self>) {
         if !self.clear_btn.is_sensitive() {
             return;
         }
@@ -181,7 +279,9 @@ impl TimelinePage {
         self.request_generation.set(generation);
         self.refresh_btn.set_sensitive(false);
         self.placeholder.set_label("Loading timeline…");
-        self.clear_rows();
+        if should_clear_rows_on_reload_start(self.list_box.first_child().is_some()) {
+            self.clear_rows();
+        }
         self.status_label.set_label("Loading timeline…");
 
         let kind = self.current_kind.borrow().clone();
@@ -198,7 +298,7 @@ impl TimelinePage {
             .await;
 
             if let Some(page) = weak.upgrade() {
-                if page.request_generation.get() != generation {
+                if !is_current_request(page.request_generation.get(), generation) {
                     return;
                 }
                 page.refresh_btn.set_sensitive(true);
@@ -212,6 +312,7 @@ impl TimelinePage {
     }
 
     fn confirm_clear(self: &Rc<Self>) {
+        self.cancel_search_debounce();
         self.clear_btn.set_sensitive(false);
         let dialog = adw::AlertDialog::new(
             Some("Clear timeline history?"),
@@ -238,6 +339,7 @@ impl TimelinePage {
     }
 
     fn clear_history_confirmed(self: &Rc<Self>) {
+        self.cancel_search_debounce();
         let generation = self.request_generation.get().wrapping_add(1);
         self.request_generation.set(generation);
         self.clear_btn.set_sensitive(false);
@@ -258,14 +360,14 @@ impl TimelinePage {
                     }
                     Ok(Err(error)) => {
                         page.toast(&format!("Could not clear timeline: {error}"));
-                        if page.request_generation.get() == generation {
+                        if is_current_request(page.request_generation.get(), generation) {
                             page.refresh_btn.set_sensitive(true);
                             page.show_error("Timeline history could not be cleared.");
                         }
                     }
                     Err(_) => {
                         page.toast("The timeline clear operation could not start");
-                        if page.request_generation.get() == generation {
+                        if is_current_request(page.request_generation.get(), generation) {
                             page.refresh_btn.set_sensitive(true);
                             page.show_error("Timeline history could not be cleared.");
                         }
@@ -399,6 +501,7 @@ fn format_absolute_ts(ts: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[test]
     fn dropdown_selection_maps_to_backend_kinds() {
@@ -420,5 +523,45 @@ mod tests {
     #[test]
     fn relative_time_is_safe_for_future_timestamps() {
         assert_eq!(format_ts(i64::MAX), "Just now");
+    }
+
+    #[test]
+    fn search_reload_waits_about_250ms() {
+        assert_eq!(SEARCH_RELOAD_DELAY, Duration::from_millis(250));
+    }
+
+    #[test]
+    fn five_character_query_currently_needs_one_debounced_reload() {
+        let mut coalescer = SearchReloadCoalescer::default();
+        for _ in 0..5 {
+            coalescer.search_changed();
+        }
+        assert!(coalescer.debounce_elapsed());
+        assert_eq!(coalescer.reloads(), 1);
+        assert!(!coalescer.debounce_elapsed());
+        assert_eq!(coalescer.reloads(), 1);
+    }
+
+    #[test]
+    fn kind_filter_refresh_and_tab_visit_reload_immediately_and_cancel_pending_search() {
+        let mut coalescer = SearchReloadCoalescer::default();
+        coalescer.search_changed();
+        coalescer.search_changed();
+        coalescer.immediate_reload();
+        assert_eq!(coalescer.reloads(), 1);
+        assert!(!coalescer.debounce_elapsed());
+        assert_eq!(coalescer.reloads(), 1);
+    }
+
+    #[test]
+    fn reload_keeps_existing_rows_visible_until_the_new_page_arrives() {
+        assert!(!should_clear_rows_on_reload_start(true));
+        assert!(should_clear_rows_on_reload_start(false));
+    }
+
+    #[test]
+    fn stale_search_replies_cannot_overwrite_a_newer_generation() {
+        assert!(!is_current_request(2, 1));
+        assert!(is_current_request(2, 2));
     }
 }
