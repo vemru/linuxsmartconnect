@@ -104,13 +104,13 @@ jobs:
         include:
           - distro: archlinux
             image: archlinux:latest
-            setup: pacman -Syu --noconfirm --needed git base-devel rust pkgconf dbus glib2 gtk4 libadwaita gstreamer gst-plugins-base fuse3 util-linux
+            setup: pacman -Syu --noconfirm --needed git rust util-linux
           - distro: fedora-44
             image: fedora:44
-            setup: dnf -y install git cargo util-linux shadow-utils
+            setup: dnf -y --setopt=install_weak_deps=False install git cargo util-linux shadow-utils
           - distro: ubuntu-24.04
             image: ubuntu:24.04
-            setup: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y git ca-certificates cargo util-linux
+            setup: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates cargo util-linux
     container:
       image: ${{ matrix.image }}
     steps:
