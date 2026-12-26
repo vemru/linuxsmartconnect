@@ -25,7 +25,7 @@ gethostname = "1.1.0"
 hex = "0.4.3"
 if-addrs = "0.15.0"
 libc = "0.2"
-qrcode = { version = "0.14.1", default-features = false, features = ["svg"] }
+qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
 rand = "0.10"
 # rsa 0.9.x key generation still takes rand_core 0.6 RNGs (e.g. its OsRng).
 rand_core_0_6 = { package = "rand_core", version = "0.6.4", features = ["getrandom"] }
