@@ -14,7 +14,8 @@ CI_ALWAYS = {
     "Secret Scanning (Gitleaks)": ("Run Gitleaks",),
 }
 CI_FULL = {
-    "rust / check-and-test": ("Check formatting", "Run clippy", "Run workspace tests"),
+    "rust / clippy": ("Check formatting", "Run clippy"),
+    "rust / check-and-test": ("Run workspace tests",),
     "rust / dependency-policy": ("Check advisories and licenses",),
     "packaging": (
         "Check packaging scripts",
@@ -34,7 +35,8 @@ CI_DOCS_SKIP_NAMES = ("rust", "install-smoke-test", *CI_FULL.keys())
 
 RELEASE_REQUIRED = {
     "metadata": ("Verify the release commit", "Test release metadata", "Check release metadata"),
-    "quality / check-and-test": ("Check formatting", "Run clippy", "Run workspace tests"),
+    "quality / clippy": ("Check formatting", "Run clippy"),
+    "quality / check-and-test": ("Run workspace tests",),
     "quality / dependency-policy": ("Check advisories and licenses",),
     "Secret Scanning (Gitleaks)": ("Run Gitleaks",),
     "packaging-tests": (

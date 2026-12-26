@@ -11,10 +11,10 @@ permissions:
   contents: read
 
 jobs:
-  check-and-test:
+  clippy:
     if: ${{ !inputs.audit-only }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 25
     container: archlinux:latest
     steps:
       - name: Install build and test dependencies
@@ -38,6 +38,30 @@ jobs:
         run: cargo fmt --all --check
       - name: Run clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  check-and-test:
+    if: ${{ !inputs.audit-only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    container: archlinux:latest
+    steps:
+      - name: Install build and test dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            git base-devel rust pkgconf dbus gtk4 libadwaita \
+            gstreamer gst-plugins-base gst-plugins-base-libs \
+            gst-plugins-good gst-plugins-bad gst-plugins-bad-libs gst-libav libnice ffmpeg
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Restore Cargo downloads
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: arch-cargo-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: arch-cargo-${{ runner.arch }}-
       - name: Run workspace tests
         run: cargo test --workspace --locked
 
