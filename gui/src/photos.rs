@@ -316,9 +316,27 @@ impl PhotosPage {
                 }
                 page.refresh_btn.set_sensitive(true);
                 match result {
-                    Ok(Ok(items)) => page.render_photos(items),
-                    Ok(Err(error)) => page.show_error(&error),
-                    Err(_) => page.show_error("The photo scanner could not start."),
+                    Ok(Ok(items)) => {
+                        if keep_cached {
+                            page.render_photos_keeping_view(items);
+                        } else {
+                            page.render_photos(items);
+                        }
+                    }
+                    Ok(Err(error)) => {
+                        if keep_cached {
+                            page.toast(&error);
+                        } else {
+                            page.show_error(&error);
+                        }
+                    }
+                    Err(_) => {
+                        if keep_cached {
+                            page.toast("The photo scanner could not start.");
+                        } else {
+                            page.show_error("The photo scanner could not start.");
+                        }
+                    }
                 }
             }
         });
@@ -328,6 +346,16 @@ impl PhotosPage {
         *self.photos.borrow_mut() = items;
         self.page.set(0);
         self.show_page();
+    }
+
+    /// Apply a background revisit scan without jumping back to the first page.
+    fn render_photos_keeping_view(self: &Rc<Self>, items: Vec<PhotoItem>) {
+        let page = kept_page_index(self.page.get(), items.len());
+        let scroll = self.scrolled.vadjustment().value();
+        *self.photos.borrow_mut() = items;
+        self.page.set(page);
+        self.show_page();
+        self.scrolled.vadjustment().set_value(scroll);
     }
 
     fn show_page(self: &Rc<Self>) {
@@ -574,6 +602,10 @@ fn keep_cached_gallery(
     force_scanning_ui: bool,
 ) -> bool {
     cached_count > 0 && !storage_blocked && !force_scanning_ui
+}
+
+fn kept_page_index(current: usize, total: usize) -> usize {
+    current.min(page_count(total).saturating_sub(1))
 }
 
 /// Scans DCIM and Pictures directories under a mounted phone storage path.
@@ -891,6 +923,13 @@ mod tests {
         assert!(!keep_cached_gallery(24, false, true));
         assert!(!keep_cached_gallery(24, true, false));
         assert!(!keep_cached_gallery(0, true, true));
+    }
+
+    #[test]
+    fn background_rescan_keeps_the_current_page_when_it_still_exists() {
+        assert_eq!(kept_page_index(2, 120), 2);
+        assert_eq!(kept_page_index(2, 40), 0);
+        assert_eq!(kept_page_index(0, 0), 0);
     }
 
     #[test]
