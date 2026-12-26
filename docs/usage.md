@@ -131,7 +131,7 @@ Escape to cancel. **Ctrl+,** opens desktop preferences, including startup behavi
 | Ctrl+3 | Display | Choose shared input, duplicate or extend, then position the phone next to a monitor. |
 | Ctrl+4 | Files | Mount phone storage, open quick folders and choose a PC folder to share. |
 | Ctrl+5 | Photos | Browse the camera roll, pictures and screenshots from mounted storage. Select photos to copy or save. Double-click to open. |
-| Ctrl+6 | Timeline | Search activity and filter by type. Clearing history removes all entries, including those hidden by the filter. |
+| Ctrl+6 | Timeline | Search activity and filter by type. Search waits briefly after you stop typing, and the previous results stay visible until the new page arrives. Clearing history removes all entries, including those hidden by the filter. |
 | Ctrl+7 | Diagnostics | Run connection checks, inspect suggested fixes and copy the report. |
 | Ctrl+8 | Settings | Choose which features the current phone can use. |
 

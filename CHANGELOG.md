@@ -8,6 +8,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The
 
 ## [Unreleased]
 
+### Changed
+
+- Debounce Timeline search in the GTK app by 250 ms so typing does not reload history on every keystroke, and keep the previous results visible until the new page arrives.
+
 ### Fixed
 
 - Limit incoming NFSv3 RPC records on the PC file-sharing server to 256 fragments (nfs3 0.12 stack).
