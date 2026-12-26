@@ -8,6 +8,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The
 
 ## [Unreleased]
 
+### Changed
+
+- Support `CACHE_DIR` and `CARGO_INCREMENTAL` overrides in `packaging/appimage/make-appimage.sh` and cache Cargo/rustup build artifacts across release jobs.
+
 ### Fixed
 
 - Limit incoming NFSv3 RPC records on the PC file-sharing server to 256 fragments (nfs3 0.12 stack).

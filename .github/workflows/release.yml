@@ -132,10 +132,36 @@ jobs:
         with:
           ref: ${{ needs.metadata.outputs.commit }}
           persist-credentials: false
+      - name: Restore AppImage Cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/cache-appimage
+          key: release-appimage-${{ runner.arch }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'packaging/appimage/build-in-container.sh') }}
+          restore-keys: release-appimage-${{ runner.arch }}-
       - name: Test web-install
         run: bash tests/test_web_install.sh
       - name: Build the x86-64 AppImage
+        env:
+          CACHE_DIR: ${{ runner.temp }}/cache-appimage
+          CARGO_INCREMENTAL: "0"
         run: sh packaging/appimage/make-appimage.sh
+      - name: Prepare AppImage Cargo cache
+        if: steps.cargo-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.ref == 'refs/heads/master')
+        run: |
+          cache="$RUNNER_TEMP/cache-appimage"
+          sudo chown -R "$(id -u):$(id -g)" "$cache"
+          rm -rf \
+            "$cache/target/release/smartconnect"* \
+            "$cache/target/release/deps/"*smartconnect* \
+            "$cache/target/release/build/"smartconnect* \
+            "$cache/target/release/.fingerprint/"smartconnect*
+      - name: Save AppImage Cargo cache
+        if: steps.cargo-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.ref == 'refs/heads/master')
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/cache-appimage
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
       - name: Smoke-test and stage AppImage
         run: |
           bash tests/smoke_appimage.sh "dist/$ASSET"
@@ -164,10 +190,18 @@ jobs:
         with:
           ref: ${{ needs.metadata.outputs.commit }}
           persist-credentials: false
+      - name: Restore Arch Cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/cache-arch
+          key: release-arch-${{ runner.arch }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'packaging/arch/build-in-container.sh', 'packaging/arch/PKGBUILD') }}
+          restore-keys: release-arch-${{ runner.arch }}-
       - name: Build Arch Linux package
         run: |
           mkdir -p "$PWD/dist-arch" "$RUNNER_TEMP/cache-arch"
           docker run --rm \
+            -e CARGO_INCREMENTAL=0 \
             -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
             -v "$PWD:/src:ro" \
             -v "$RUNNER_TEMP/cache-arch:/cache" \
@@ -175,6 +209,22 @@ jobs:
             docker.io/library/archlinux:latest \
             sh /src/packaging/arch/build-in-container.sh
           test -s "dist-arch/$ARCH_PKG"
+      - name: Prepare Arch Cargo cache
+        if: steps.cargo-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.ref == 'refs/heads/master')
+        run: |
+          cache="$RUNNER_TEMP/cache-arch"
+          sudo chown -R "$(id -u):$(id -g)" "$cache"
+          rm -rf \
+            "$cache/target/release/smartconnect"* \
+            "$cache/target/release/deps/"*smartconnect* \
+            "$cache/target/release/build/"smartconnect* \
+            "$cache/target/release/.fingerprint/"smartconnect*
+      - name: Save Arch Cargo cache
+        if: steps.cargo-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.ref == 'refs/heads/master')
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/cache-arch
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
       - name: Smoke-test Arch package install
         run: |
           docker run --rm \
@@ -226,10 +276,18 @@ jobs:
         with:
           ref: ${{ needs.metadata.outputs.commit }}
           persist-credentials: false
+      - name: Restore Fedora Cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/cache-fedora
+          key: release-fedora-${{ runner.arch }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'packaging/fedora/build-in-container.sh', 'packaging/fedora/smartconnect-linux.spec') }}
+          restore-keys: release-fedora-${{ runner.arch }}-
       - name: Build Fedora 44 RPM
         run: |
           mkdir -p "$PWD/dist-fedora" "$RUNNER_TEMP/cache-fedora"
           docker run --rm \
+            -e CARGO_INCREMENTAL=0 \
             -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
             -v "$PWD:/src:ro" \
             -v "$RUNNER_TEMP/cache-fedora:/cache" \
@@ -237,6 +295,22 @@ jobs:
             docker.io/library/fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e \
             sh /src/packaging/fedora/build-in-container.sh
           test -s "dist-fedora/$RPM_PKG"
+      - name: Prepare Fedora Cargo cache
+        if: steps.cargo-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.ref == 'refs/heads/master')
+        run: |
+          cache="$RUNNER_TEMP/cache-fedora"
+          sudo chown -R "$(id -u):$(id -g)" "$cache"
+          rm -rf \
+            "$cache/target/release/smartconnect"* \
+            "$cache/target/release/deps/"*smartconnect* \
+            "$cache/target/release/build/"smartconnect* \
+            "$cache/target/release/.fingerprint/"smartconnect*
+      - name: Save Fedora Cargo cache
+        if: steps.cargo-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.ref == 'refs/heads/master')
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/cache-fedora
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
       - name: Prepare isolated RPM signer
         run: |
           docker build -t smartconnect-rpm-signer - <<'EOF'
@@ -309,10 +383,18 @@ jobs:
         with:
           ref: ${{ needs.metadata.outputs.commit }}
           persist-credentials: false
+      - name: Restore Debian Cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/cache-debian
+          key: release-debian-${{ runner.arch }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'packaging/debian/build-in-container.sh') }}
+          restore-keys: release-debian-${{ runner.arch }}-
       - name: Build Debian 13 .deb
         run: |
           mkdir -p "$PWD/dist-debian" "$RUNNER_TEMP/cache-debian"
           docker run --rm \
+            -e CARGO_INCREMENTAL=0 \
             -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
             -v "$PWD:/src:ro" \
             -v "$RUNNER_TEMP/cache-debian:/cache" \
@@ -320,6 +402,22 @@ jobs:
             docker.io/library/debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c \
             sh /src/packaging/debian/build-in-container.sh
           test -s "dist-debian/$DEB_PKG"
+      - name: Prepare Debian Cargo cache
+        if: steps.cargo-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.ref == 'refs/heads/master')
+        run: |
+          cache="$RUNNER_TEMP/cache-debian"
+          sudo chown -R "$(id -u):$(id -g)" "$cache"
+          rm -rf \
+            "$cache/target/release/smartconnect"* \
+            "$cache/target/release/deps/"*smartconnect* \
+            "$cache/target/release/build/"smartconnect* \
+            "$cache/target/release/.fingerprint/"smartconnect*
+      - name: Save Debian Cargo cache
+        if: steps.cargo-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.ref == 'refs/heads/master')
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/cache-debian
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
       - name: Smoke-test Debian 13 .deb install
         run: |
           docker run --rm \
