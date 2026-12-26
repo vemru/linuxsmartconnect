@@ -8,6 +8,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The
 
 ## [Unreleased]
 
+### Changed
+
+- Remove 5 low-value/no-op unit tests, reuse a shared RSA test certificate per binary in `tests/handshake.rs` and `src/control.rs`, and skip empty doc-test runs in CI.
+
 ### Fixed
 
 - Limit incoming NFSv3 RPC records on the PC file-sharing server to 256 fragments (nfs3 0.12 stack).

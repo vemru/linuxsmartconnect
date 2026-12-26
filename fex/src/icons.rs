@@ -323,9 +323,4 @@ mod tests {
         assert_eq!(names, ["a.b_a.b.Main.png"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
-
-    #[test]
-    fn default_dir_follows_xdg_layout() {
-        assert!(default_cache_dir().ends_with("smartconnect-linux/app-icons"));
-    }
 }

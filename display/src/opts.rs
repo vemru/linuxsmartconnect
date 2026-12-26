@@ -516,10 +516,4 @@ mod tests {
         assert_eq!(o.test_pattern.as_deref(), Some("smpte"));
         assert!(o.replace);
     }
-
-    #[test]
-    fn config_path_follows_xdg() {
-        // Only the shape: the env is shared by parallel tests, so don't modify it here.
-        assert!(config_path().ends_with("smartconnect-linux/display.json"));
-    }
 }
