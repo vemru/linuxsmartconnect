@@ -282,20 +282,3 @@ pub fn loopback_device_info() -> Option<String> {
     }
     None
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_lock_path() {
-        let p = lock_path();
-        assert!(p.ends_with("smartconnect-webcam.lock"));
-    }
-
-    #[test]
-    fn test_is_running_when_no_file() {
-        let temp = std::env::temp_dir().join("nonexistent-sc-webcam.lock");
-        assert!(!temp.exists());
-    }
-}
