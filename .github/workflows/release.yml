@@ -122,7 +122,7 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_*.py'
 
   build-appimage:
-    needs: [metadata, quality, secret-scan, packaging-tests]
+    needs: [metadata]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -153,7 +153,7 @@ jobs:
           compression-level: 0
 
   build-arch:
-    needs: [metadata, quality, secret-scan, packaging-tests]
+    needs: [metadata]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -215,7 +215,7 @@ jobs:
           compression-level: 0
 
   build-fedora:
-    needs: [metadata, quality, secret-scan, packaging-tests]
+    needs: [metadata]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -298,7 +298,7 @@ jobs:
           compression-level: 0
 
   build-debian:
-    needs: [metadata, quality, secret-scan, packaging-tests]
+    needs: [metadata]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
