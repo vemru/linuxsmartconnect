@@ -10,6 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The
 
 ### Changed
 
+- Record Timeline history for a multi-file send in one SQLite transaction so `smartconnectd send`, control `send_file`, and file-manager Send to Phone return sooner after the offer.
 - Debounce Timeline search in the GTK app by 250 ms so typing does not reload history on every keystroke, and keep the previous results visible until the new page arrives.
 - Keep the last Photos gallery on screen when returning to the tab, and rescan mounted storage in the background so new camera files still appear.
 
