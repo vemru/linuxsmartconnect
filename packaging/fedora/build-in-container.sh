@@ -4,7 +4,7 @@
 set -eu
 
 echo "==> Packages"
-dnf -y install \
+dnf -y --setopt=install_weak_deps=False install \
 	gcc pkgconf-pkg-config rust cargo rpm-build systemd-rpm-macros \
 	dbus-devel wayland-devel \
 	gstreamer1-devel gstreamer1-plugins-base-devel gstreamer1-plugins-bad-free-devel \
