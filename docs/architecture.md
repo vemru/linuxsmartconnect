@@ -85,10 +85,11 @@ A battery update leaves notifications and settings alone. The tray worker only n
 latest snapshot, so pending tray updates can replace one another.
 
 The Apps page builds the grid in short slices on the main loop. Photos scans the mounted
-folders on a worker, then schedules thumbnail work for the current page. Three workers
-decode previews. Cache keys include source path, modification time, size and thumbnail
-resolution. A prune pass targets 512 files and 96 MiB. History and settings ignore replies
-superseded by a newer request.
+folders on a worker, then schedules thumbnail work for the current page. A later visit
+keeps the previous gallery visible while that scan runs again, and replaces the grid only
+when the matching scan finishes. Three workers decode previews. Cache keys include source
+path, modification time, size and thumbnail resolution. A prune pass targets 512 files and
+96 MiB. History and settings ignore replies superseded by a newer request.
 
 The mirror and display helpers wake on messages and maintenance deadlines. Each processes
 a bounded batch before yielding to GLib. The mirror helper still checks active windows

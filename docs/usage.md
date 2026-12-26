@@ -137,7 +137,9 @@ Escape to cancel. **Ctrl+,** opens desktop preferences, including startup behavi
 
 **Storage access.** First enable the relevant permission in Settings for a trusted phone.
 In Files, choose **Mount** before browsing Photos. Each page shows up to 48 photos. Saving
-skips files with matching names in Downloads. A saved automatic mount or sharing preference
+skips files with matching names in Downloads. Returning to Photos keeps the last gallery
+on screen while mounted storage is scanned again in the background. **Refresh** still
+starts a visible scan. A saved automatic mount or sharing preference
 can start its helper when the phone connects and the corresponding permission is available.
 Turning off **Phone Storage Mount** in Settings also stops a pending or active mount
 started by this app and clears its photo previews from the page. A manual unmount

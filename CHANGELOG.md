@@ -8,6 +8,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The
 
 ## [Unreleased]
 
+### Changed
+
+- Keep the last Photos gallery on screen when returning to the tab, and rescan mounted storage in the background so new camera files still appear.
+
 ### Fixed
 
 - Limit incoming NFSv3 RPC records on the PC file-sharing server to 256 fragments (nfs3 0.12 stack).

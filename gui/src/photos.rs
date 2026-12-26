@@ -198,7 +198,7 @@ impl PhotosPage {
         let weak = Rc::downgrade(self);
         self.refresh_btn.connect_clicked(move |_| {
             if let Some(page) = weak.upgrade() {
-                page.reload();
+                page.start_scan(true);
             }
         });
 
@@ -272,17 +272,28 @@ impl PhotosPage {
 
     /// The parent calls this when the Photos tab is first opened and on later visits.
     pub fn reload(self: &Rc<Self>) {
+        self.start_scan(false);
+    }
+
+    fn start_scan(self: &Rc<Self>, force_scanning_ui: bool) {
         if !self.refresh_btn.is_sensitive() {
             return;
         }
+        let keep_cached = keep_cached_gallery(
+            self.photos.borrow().len(),
+            self.storage_blocked.get(),
+            force_scanning_ui,
+        );
         let generation = self.request_generation.get().wrapping_add(1);
         self.request_generation.set(generation);
-        self.refresh_btn.set_sensitive(false);
-        self.set_status_page(
-            "Scanning photos…",
-            "Looking through the mounted phone storage",
-            "Scanning phone storage…",
-        );
+        if !keep_cached {
+            self.refresh_btn.set_sensitive(false);
+            self.set_status_page(
+                "Scanning photos…",
+                "Looking through the mounted phone storage",
+                "Scanning phone storage…",
+            );
+        }
 
         let mount = prefs::load().files.mount_path();
         let weak = Rc::downgrade(self);
@@ -554,6 +565,15 @@ fn page_range(total: usize, page: usize, page_size: usize) -> std::ops::Range<us
     let start = page.saturating_mul(page_size).min(total);
     let end = start.saturating_add(page_size).min(total);
     start..end
+}
+
+/// Keep a previous successful gallery on screen during a tab revisit rescan.
+fn keep_cached_gallery(
+    cached_count: usize,
+    storage_blocked: bool,
+    force_scanning_ui: bool,
+) -> bool {
+    cached_count > 0 && !storage_blocked && !force_scanning_ui
 }
 
 /// Scans DCIM and Pictures directories under a mounted phone storage path.
@@ -828,6 +848,81 @@ mod tests {
         let result = save_without_overwrite(std::slice::from_ref(&source), &destination);
         assert_eq!(result.existed, 1);
         assert_eq!(fs::read(destination.join("source")).unwrap(), b"keep me");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    fn write_dummy_jpegs(dir: &Path, prefix: &str, count: usize) {
+        fs::create_dir_all(dir).unwrap();
+        let payload = [0xff, 0xd8, 0xff, 0xd9];
+        for index in 0..count {
+            fs::write(dir.join(format!("{prefix}_{index:04}.jpg")), payload).unwrap();
+        }
+    }
+
+    #[test]
+    fn rescan_finds_photos_added_after_the_first_scan() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "smartconnect-photos-rescan-{}-{nonce}",
+            std::process::id()
+        ));
+        let camera = root.join("DCIM/Camera");
+        write_dummy_jpegs(&camera, "IMG", 3);
+        assert_eq!(scan_photos(&root).unwrap().len(), 3);
+
+        write_dummy_jpegs(&camera, "NEW", 2);
+        let rescanned = scan_photos(&root).unwrap();
+        assert_eq!(rescanned.len(), 5);
+        assert!(rescanned.iter().any(|item| item.name.starts_with("NEW_")));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn tab_revisit_keeps_a_successful_cached_gallery() {
+        assert!(keep_cached_gallery(24, false, false));
+    }
+
+    #[test]
+    fn first_visit_empty_list_refresh_and_blocked_storage_show_scanning() {
+        assert!(!keep_cached_gallery(0, false, false));
+        assert!(!keep_cached_gallery(24, false, true));
+        assert!(!keep_cached_gallery(24, true, false));
+        assert!(!keep_cached_gallery(0, true, true));
+    }
+
+    #[test]
+    #[ignore]
+    fn scan_photos_times_a_few_hundred_dummy_jpegs() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "smartconnect-photos-bench-{}-{nonce}",
+            std::process::id()
+        ));
+        write_dummy_jpegs(&root.join("DCIM/Camera"), "IMG", 400);
+        write_dummy_jpegs(&root.join("Pictures"), "PIC", 40);
+
+        let warmup = scan_photos(&root).unwrap();
+        assert_eq!(warmup.len(), 440);
+
+        let mut samples = Vec::new();
+        for _ in 0..7 {
+            let started = std::time::Instant::now();
+            let items = scan_photos(&root).unwrap();
+            samples.push(started.elapsed());
+            assert_eq!(items.len(), 440);
+        }
+        samples.sort();
+        let median = samples[samples.len() / 2];
+        println!(
+            "scan_photos 440 dummy jpegs: median {median:?} over {} runs {samples:?}",
+            samples.len()
+        );
         let _ = fs::remove_dir_all(root);
     }
 }
