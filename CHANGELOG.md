@@ -10,6 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The
 
 ### Changed
 
+- Remove 5 low-value/no-op unit tests, reuse a shared RSA test certificate per binary in `tests/handshake.rs` and `src/control.rs`, and skip empty doc-test runs in CI.
 - Debounce Timeline search in the GTK app by 250 ms so typing does not reload history on every keystroke, and keep the previous results visible until the new page arrives.
 
 ### Fixed

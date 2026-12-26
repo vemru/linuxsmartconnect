@@ -99,11 +99,31 @@ impl Drop for TempDir {
     }
 }
 
+fn seed_test_cert(dir: &std::path::Path) {
+    use std::sync::OnceLock;
+    static CERT_AND_KEY: OnceLock<(Vec<u8>, Vec<u8>)> = OnceLock::new();
+    let (cert, key) = CERT_AND_KEY.get_or_init(|| {
+        let seed = std::env::temp_dir().join(format!(
+            "scd-test-seed-{}",
+            smartconnect::invite::gen_key().replace(['/', '+', '='], "")
+        ));
+        let _ = Identity::load_or_create(&seed, Some("test-pc".into())).unwrap();
+        let cert = std::fs::read(seed.join("cert.pem")).unwrap();
+        let key = std::fs::read(seed.join("key.pem")).unwrap();
+        let _ = std::fs::remove_dir_all(&seed);
+        (cert, key)
+    });
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join("cert.pem"), cert).unwrap();
+    std::fs::write(dir.join("key.pem"), key).unwrap();
+}
+
 async fn start() -> Harness {
     let dir = std::env::temp_dir().join(format!(
         "scd-test-{}",
         smartconnect::invite::gen_key().replace(['/', '+', '='], "")
     ));
+    seed_test_cert(&dir);
     let identity = Identity::load_or_create(&dir, Some("test-pc".into())).unwrap();
     let acceptor = server::tls_acceptor(&identity).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

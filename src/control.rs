@@ -746,6 +746,18 @@ mod tests {
     }
 
     fn test_daemon(dir: &Path) -> Arc<Daemon> {
+        use std::sync::OnceLock;
+        static CERT_AND_KEY: OnceLock<(Vec<u8>, Vec<u8>)> = OnceLock::new();
+        let (cert, key) = CERT_AND_KEY.get_or_init(|| {
+            let seed = TestDir::new();
+            let _ =
+                crate::identity::Identity::load_or_create(&seed.0, Some("test-pc".into())).unwrap();
+            let cert = std::fs::read(seed.0.join("cert.pem")).unwrap();
+            let key = std::fs::read(seed.0.join("key.pem")).unwrap();
+            (cert, key)
+        });
+        std::fs::write(dir.join("cert.pem"), cert).unwrap();
+        std::fs::write(dir.join("key.pem"), key).unwrap();
         let identity =
             crate::identity::Identity::load_or_create(dir, Some("test-pc".into())).unwrap();
         Arc::new(Daemon::new(
