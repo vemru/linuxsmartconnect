@@ -16,6 +16,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     container: archlinux:latest
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - name: Install build and test dependencies
         run: |
@@ -26,20 +29,50 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Restore Cargo downloads
-        uses: actions/cache@v5
+      - name: Record Rust toolchain version
+        id: toolchain
+        run: echo "id=$(rustc -V | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      - name: Restore Cargo downloads and build cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
-          key: arch-cargo-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: arch-cargo-${{ runner.arch }}-
+            ~/.cargo/git/db
+            target/debug/deps
+            target/debug/build
+            target/debug/.fingerprint
+          key: arch-cargo-target-dbgline-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: |
+            arch-cargo-target-dbgline-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-
       - name: Check formatting
         run: cargo fmt --all --check
       - name: Run clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Run workspace tests
         run: cargo test --workspace --locked
+      - name: Prune workspace artifacts before saving cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.cargo-cache.outputs.cache-hit != 'true'
+        run: |
+          rm -rf \
+            target/debug/deps/*smartconnect* \
+            target/debug/build/smartconnect* \
+            target/debug/.fingerprint/smartconnect* \
+            target/debug/deps/*handshake* \
+            target/debug/.fingerprint/*handshake*
+      - name: Save Cargo downloads and build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/debug/deps
+            target/debug/build
+            target/debug/.fingerprint
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
   dependency-policy:
     runs-on: ubuntu-24.04
