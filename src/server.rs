@@ -433,16 +433,23 @@ impl Daemon {
             .device_id()
             .unwrap_or_else(|| "phone".to_string());
 
-        for f in out_files.iter().filter(|f| !f.dir) {
-            let _ = self.timeline.append(
-                &phone_id,
-                "file",
-                &f.name,
-                &format!("Sent file ({} bytes)", f.data.len()),
-                None,
-                "outgoing",
-            );
-        }
+        let files: Vec<_> = out_files
+            .iter()
+            .filter(|f| !f.dir)
+            .map(|f| (f, format!("Sent file ({} bytes)", f.data.len())))
+            .collect();
+        let rows: Vec<crate::timeline::TimelineAppend<'_>> = files
+            .iter()
+            .map(|(f, detail)| crate::timeline::TimelineAppend {
+                device: &phone_id,
+                kind: "file",
+                title: &f.name,
+                detail,
+                path: None,
+                direction: "outgoing",
+            })
+            .collect();
+        let _ = self.timeline.append_many(&rows);
 
         let mut frame = json!({
             "ver": "1.0",

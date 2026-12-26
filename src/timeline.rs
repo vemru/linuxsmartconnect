@@ -38,6 +38,16 @@ pub struct TimelineStore {
     pub db_path: PathBuf,
 }
 
+/// One outgoing or incoming history row for [`TimelineStore::append_many`].
+pub struct TimelineAppend<'a> {
+    pub device: &'a str,
+    pub kind: &'a str,
+    pub title: &'a str,
+    pub detail: &'a str,
+    pub path: Option<&'a str>,
+    pub direction: &'a str,
+}
+
 fn read_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<TimelineItem> {
     Ok(TimelineItem {
         id: row.get(0)?,
@@ -150,6 +160,40 @@ impl TimelineStore {
         Ok(conn.last_insert_rowid())
     }
 
+    /// Inserts many timeline rows under one mutex lock and one SQLite transaction.
+    pub fn append_many(&self, rows: &[TimelineAppend<'_>]) -> Result<usize> {
+        if rows.is_empty() {
+            return Ok(0);
+        }
+
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO timeline (ts, device, kind, title, detail, path, direction)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?;
+            for row in rows {
+                stmt.execute(params![
+                    ts,
+                    row.device,
+                    row.kind,
+                    row.title,
+                    row.detail,
+                    row.path,
+                    row.direction
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(rows.len())
+    }
+
     /// Lists recent timeline entries with optional filtering by kind.
     pub fn list(
         &self,
@@ -260,6 +304,50 @@ mod tests {
             assert_eq!(items[0].kind, "file");
         }
         assert_eq!(store.search("picnic", 1).unwrap()[0].kind, "clipboard");
+    }
+
+    #[test]
+    fn append_many_writes_n_rows_and_fts_finds_them() {
+        let tmp = std::env::temp_dir().join(format!("sc-tl-many-{}", rand::random::<u64>()));
+        let _ = fs::create_dir_all(&tmp);
+
+        let store = TimelineStore::open(&tmp).unwrap();
+        let titles = [
+            "alpha-batch-one.txt",
+            "bravo-batch-two.txt",
+            "charlie-batch-three.txt",
+        ];
+        let details: Vec<String> = titles
+            .iter()
+            .enumerate()
+            .map(|(i, _)| format!("Sent file ({} bytes)", (i + 1) * 10))
+            .collect();
+        let rows: Vec<TimelineAppend<'_>> = titles
+            .iter()
+            .zip(details.iter())
+            .map(|(title, detail)| TimelineAppend {
+                device: "phone-1",
+                kind: "file",
+                title,
+                detail,
+                path: None,
+                direction: "outgoing",
+            })
+            .collect();
+
+        store.append_many(&rows).unwrap();
+
+        let list = store.list(10, 0, Some("file")).unwrap();
+        assert_eq!(list.len(), 3);
+        for title in titles {
+            let hits = store.search(title, 10).unwrap();
+            assert_eq!(hits.len(), 1, "FTS should find {title}");
+            assert_eq!(hits[0].title, title);
+            assert_eq!(hits[0].direction, "outgoing");
+            assert_eq!(hits[0].path, None);
+        }
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]
