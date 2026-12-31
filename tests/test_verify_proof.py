@@ -111,7 +111,7 @@ class VerifyProofTests(unittest.TestCase):
         # Failed required step inside otherwise passing job
         jobs = ci_full_jobs()
         for job in jobs:
-            if job["name"] == "rust / check-and-test":
+            if job["name"] == "rust / clippy":
                 job["steps"][1]["conclusion"] = "skipped"
         self.assertFalse(self.check_ci(jobs)[0])
         # Missing required step
