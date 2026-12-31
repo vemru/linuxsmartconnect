@@ -12,10 +12,17 @@ DOCKER=${DOCKER:-docker}
 root=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$root/dist"
 
+if [ -n "${CACHE_DIR:-}" ]; then
+	mkdir -p "$CACHE_DIR"
+	cache_mount="$CACHE_DIR:/cache"
+else
+	cache_mount="smartconnect-appimage-cache:/cache"
+fi
+
 exec "$DOCKER" run --rm \
-	-e CI=1 -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+	-e CI=1 -e CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-1}" -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
 	-v "$root":/src:ro \
 	-v "$root/dist":/out \
-	-v smartconnect-appimage-cache:/cache \
+	-v "$cache_mount" \
 	archlinux:latest \
 	sh /src/packaging/appimage/build-in-container.sh
