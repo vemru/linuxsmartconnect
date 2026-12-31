@@ -5,7 +5,6 @@ ignore = [
     # Upstream crates merged into zbus 6 (transitive dependencies of zbus 5.19)
     "RUSTSEC-2026-0370", # zvariant
     "RUSTSEC-2026-0371", # zbus_names
-    "RUSTSEC-2026-0372", # zvariant_derive
 ]
 
 [licenses]
