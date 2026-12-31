@@ -91,8 +91,9 @@ cargo build --release -p smartconnect-mirror # one package (or run cargo inside 
 - Keep every build **warning-free**.
 - Use Rust 1.96 or newer for the locked workspace. The `kstring` 2.0.5 dependency requires 1.96.
   Most packages use edition 2024. The GUI uses edition 2021.
-- Profiles live in the root `Cargo.toml` only (cargo ignores them in members): `rsa` is optimised
-  even in debug builds, and `smartconnect-gui` is stripped in release builds.
+- Profiles live in the root `Cargo.toml` only (cargo ignores them in members): debug builds keep
+  line tables only, `rsa` is optimised even in debug builds, and `smartconnect-gui` is stripped in
+  release builds.
 - `cargo build` in the root without `--workspace` or `-p` builds only the daemon.
 - Shared dependencies get the union of the features the members ask for. For example zbus is built
   with both the daemon's `tokio` backend and the display helper's `async-io` one; zbus 5.19 and

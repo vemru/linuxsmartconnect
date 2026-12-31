@@ -56,6 +56,11 @@ name = "smartconnectd"
 path = "src/main.rs"
 
 # Profiles apply to the whole workspace and may only be set here.
+# Line tables keep panic backtraces useful while cutting debuginfo size and
+# incremental link time for the large GTK/GStreamer workspace binaries.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package.rsa]
 opt-level = 3
 
