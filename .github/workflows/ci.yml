@@ -83,7 +83,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Cache Gitleaks binary
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/gitleaks-bin
           key: gitleaks-8.30.1-${{ runner.arch }}
