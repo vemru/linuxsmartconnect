@@ -37,4 +37,4 @@ if-addrs = "0.15"
 # Thumbnails for the phone's Files tab (Lenovo READTHUMBNAIL): decode, shrink, re-encode as JPEG.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 # Expose the mounted phone as a FUSE filesystem.
-fuser = { version = "0.18", default-features = false }
+fuser = { version = "0.23", default-features = false }
