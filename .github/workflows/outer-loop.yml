@@ -1,0 +1,113 @@
+name: Outer Loop
+
+on:
+  schedule:
+    # Nightly (public repo): 03:50 UTC
+    - cron: "50 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: outer-loop-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  rust-full:
+    uses: ./.github/workflows/rust-checks.yml
+    with:
+      rust-packages: "--workspace"
+      rust-hash: ""
+
+  install-smoke-test:
+    timeout-minutes: 15
+    name: Install Smoke Test (${{ matrix.distro }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: archlinux
+            image: archlinux:latest
+            setup: pacman -Syu --noconfirm --needed git rust util-linux
+          - distro: fedora-44
+            image: fedora:44
+            setup: dnf -y --setopt=install_weak_deps=False install git cargo util-linux shadow-utils
+          - distro: ubuntu-24.04
+            image: ubuntu:24.04
+            setup: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates cargo util-linux
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - name: Install dependencies
+        run: ${{ matrix.setup }}
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Assert root execution refusal in install.sh
+        run: |
+          set +e
+          output=$(./packaging/install.sh --dry-run 2>&1)
+          status=$?
+          set -e
+          if [ $status -eq 0 ]; then
+            echo "install.sh should have refused execution as root, but exited with code 0" >&2
+            exit 1
+          fi
+          if ! printf '%s\n' "$output" | grep -q "run this as your normal user, not as root"; then
+            echo "Expected root refusal message not found in output:" >&2
+            printf '%s\n' "$output" >&2
+            exit 1
+          fi
+      - name: Setup unprivileged user and run smoke tests
+        run: |
+          id -u testuser >/dev/null 2>&1 || useradd -m -s /bin/bash testuser || adduser -D testuser
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          chown -R testuser:testuser "$GITHUB_WORKSPACE"
+          su - testuser -c "git config --global --add safe.directory '$GITHUB_WORKSPACE'"
+          su - testuser -c "export PATH=\"\$HOME/.local/bin:\$PATH\" && cd '$GITHUB_WORKSPACE' && ./packaging/install.sh --dry-run"
+          su - testuser -c "export PATH=\"\$HOME/.local/bin:\$PATH\" && cd '$GITHUB_WORKSPACE' && ./packaging/install.sh --uninstall --dry-run"
+          su - testuser -c "export PATH=\"\$HOME/.local/bin:\$PATH\" && cd '$GITHUB_WORKSPACE' && ./packaging/install.sh --uninstall --purge --dry-run"
+
+  docs-external:
+    uses: ./.github/workflows/docs.yml
+    with:
+      local-only: false
+
+  triage-and-alert:
+    name: Alert & Agent Triage
+    if: always()
+    needs: [rust-full, install-smoke-test, docs-external]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Update deduplicated alert issue
+        id: alert
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATUS: ${{ (needs.rust-full.result == 'success' && needs.install-smoke-test.result == 'success' && needs.docs-external.result == 'success') && 'success' || 'failure' }}
+        run: |
+          python3 .github/scripts/outer-loop-triage.py \
+            --status "$STATUS" \
+            --workflow "Outer Loop" \
+            --failed-jobs "rust-full=${{ needs.rust-full.result }}, install-smoke-test=${{ needs.install-smoke-test.result }}, docs-external=${{ needs.docs-external.result }}"
+      - name: Dispatch autofix agent (when API secret is configured)
+        if: needs.rust-full.result != 'success' || needs.install-smoke-test.result != 'success' || needs.docs-external.result != 'success'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ steps.alert.outputs.issue_number }}
+          WORKFLOW_NAME: Outer Loop
+          AUTOFIX_TEST_CMD: cargo test --workspace --locked --lib --bins --tests
+        run: bash .github/scripts/outer-loop-autofix.sh

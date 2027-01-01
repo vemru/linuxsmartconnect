@@ -1223,14 +1223,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    #[test]
-    fn default_share_is_a_smartconnect_folder_under_home() {
-        assert_eq!(
-            share_dir_under(Path::new("/home/alice")),
-            PathBuf::from("/home/alice/SmartConnect")
-        );
-    }
-
     #[tokio::test]
     async fn symlinks_are_not_exposed_or_followed() {
         let outside = tempdir();

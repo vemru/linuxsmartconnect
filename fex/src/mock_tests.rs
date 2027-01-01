@@ -175,8 +175,7 @@ async fn pulls_a_transfer_and_reports_completion() {
     assert_eq!(pulled.request.id, TASK);
     assert_eq!(pulled.request.files.len(), 2);
     assert_eq!(pulled.archive, archive);
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    let events = mock.events.lock().unwrap().clone();
+    let events = wait_for_events(&mock.events, 4).await;
     assert_eq!(
         events,
         [
@@ -187,6 +186,17 @@ async fn pulls_a_transfer_and_reports_completion() {
             format!(r#"ws action:Client1001:status?{{"taskId":"{TASK}","type":1,"reason":""}}"#),
         ]
     );
+}
+
+async fn wait_for_events(events: &std::sync::Mutex<Vec<String>>, expected: usize) -> Vec<String> {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let snapshot = events.lock().unwrap().clone();
+        if snapshot.len() >= expected || tokio::time::Instant::now() >= deadline {
+            return snapshot;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
 }
 
 #[tokio::test]
@@ -204,8 +214,7 @@ async fn reports_a_failed_download_to_the_phone() {
         .await
         .unwrap_err();
     assert!(format!("{err:#}").contains("announced"), "{err:#}");
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    let events = mock.events.lock().unwrap().clone();
+    let events = wait_for_events(&mock.events, 4).await;
     assert_eq!(events[2], format!("http /download?taskId={TASK}"));
     assert_eq!(
         events[3],

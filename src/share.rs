@@ -2457,7 +2457,10 @@ mod tests {
             })
             .await;
         assert!(manager.pending.lock().unwrap().is_some());
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while manager.pending.lock().unwrap().is_some() && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         assert!(manager.pending.lock().unwrap().is_none());
         assert_eq!(fake.closed.lock().unwrap().as_slice(), [101]);
     }

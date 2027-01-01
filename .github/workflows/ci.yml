@@ -22,6 +22,9 @@ jobs:
     outputs:
       route: ${{ steps.policy.outputs.route }}
       notes-ok: ${{ steps.policy.outputs.notes-ok }}
+      rust-packages: ${{ steps.policy.outputs.rust-packages }}
+      rust-hash: ${{ steps.policy.outputs.rust-hash }}
+      run-install-smoke: ${{ steps.policy.outputs.run-install-smoke }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -35,6 +38,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.route == 'full'
     uses: ./.github/workflows/rust-checks.yml
+    with:
+      rust-packages: ${{ needs.changes.outputs.rust-packages }}
+      rust-hash: ${{ needs.changes.outputs.rust-hash }}
 
   docs:
     needs: changes
@@ -76,25 +82,35 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-
+      - name: Cache Gitleaks binary
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/gitleaks-bin
+          key: gitleaks-8.30.1-${{ runner.arch }}
       - name: Run Gitleaks
+        env:
+          TOOL_DIR: ${{ runner.temp }}/gitleaks-bin
         run: |
           set -euo pipefail
           command -v jq >/dev/null
-          tool_dir=$(mktemp -d)
-          trap 'rm -rf -- "$tool_dir"' EXIT
-          archive=gitleaks_8.30.1_linux_x64.tar.gz
-          curl --retry 3 -fsSL -o "$tool_dir/$archive" \
-            "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/$archive"
-          (cd "$tool_dir" && printf '%s  %s\n' \
-            551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb "$archive" | sha256sum --check)
-          tar -xzf "$tool_dir/$archive" -C "$tool_dir" gitleaks
-          "$tool_dir/gitleaks" git --log-opts=HEAD --redact=100
-          PATH="$tool_dir:$PATH" python3 tests/test_opencode_workflow.py
+          mkdir -p "$TOOL_DIR"
+          if [[ ! -x "$TOOL_DIR/gitleaks" ]]; then
+            tmp_dir=$(mktemp -d)
+            trap 'rm -rf -- "$tmp_dir"' EXIT
+            archive=gitleaks_8.30.1_linux_x64.tar.gz
+            curl --retry 3 -fsSL -o "$tmp_dir/$archive" \
+              "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/$archive"
+            (cd "$tmp_dir" && printf '%s  %s\n' \
+              551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb "$archive" | sha256sum --check)
+            tar -xzf "$tmp_dir/$archive" -C "$TOOL_DIR" gitleaks
+            chmod +x "$TOOL_DIR/gitleaks"
+          fi
+          "$TOOL_DIR/gitleaks" git --log-opts=HEAD --redact=100
+          PATH="$TOOL_DIR:$PATH" python3 tests/test_opencode_workflow.py
 
   install-smoke-test:
     needs: changes
-    if: needs.changes.outputs.route == 'full'
+    if: needs.changes.outputs.route == 'full' && needs.changes.outputs.run-install-smoke == 'true'
     timeout-minutes: 15
     name: Install Smoke Test (${{ matrix.distro }})
     runs-on: ubuntu-24.04
@@ -171,6 +187,7 @@ jobs:
         env:
           ROUTE: ${{ needs.changes.outputs.route }}
           NOTES_OK: ${{ needs.changes.outputs.notes-ok }}
+          RUN_INSTALL_SMOKE: ${{ needs.changes.outputs.run-install-smoke }}
           CHANGES: ${{ needs.changes.result }}
           DOCS: ${{ needs.docs.result }}
           SECRETS: ${{ needs.secret-scan.result }}
@@ -184,11 +201,18 @@ jobs:
             exit 1
           fi
           case "$ROUTE" in
-            docs) expected=skipped ;;
-            full) expected=success ;;
+            docs)
+              test "$RUST" = skipped && test "$PACKAGING" = skipped && test "$INSTALL" = skipped
+              ;;
+            full)
+              expected_install=skipped
+              if [[ "$RUN_INSTALL_SMOKE" == true ]]; then
+                expected_install=success
+              fi
+              test "$RUST" = success && test "$PACKAGING" = success && test "$INSTALL" = "$expected_install"
+              ;;
             *) exit 1 ;;
           esac
-          test "$RUST" = "$expected" && test "$PACKAGING" = "$expected" && test "$INSTALL" = "$expected"
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -196,6 +220,7 @@ jobs:
         env:
           ROUTE: ${{ needs.changes.outputs.route }}
           NOTES_OK: ${{ needs.changes.outputs.notes-ok }}
+          RUN_INSTALL_SMOKE: ${{ needs.changes.outputs.run-install-smoke }}
           EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           CONTEXT_SHA: ${{ github.sha }}
         run: |
@@ -211,4 +236,5 @@ jobs:
             --event "$GITHUB_EVENT_NAME" \
             --route "$ROUTE" \
             --notes-ok "$NOTES_OK" \
+            --install-smoke "$RUN_INSTALL_SMOKE" \
             --summary "$GITHUB_STEP_SUMMARY"

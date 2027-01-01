@@ -22,15 +22,15 @@ CI_FULL = {
         "Test web-install",
         "Run Python unit tests",
     ),
-    **{
-        f"Install Smoke Test ({distro})": (
-            "Assert root execution refusal in install.sh",
-            "Setup unprivileged user and run smoke tests",
-        )
-        for distro in ("archlinux", "fedora-44", "ubuntu-24.04")
-    },
 }
-CI_DOCS_SKIP_NAMES = ("rust", "install-smoke-test", *CI_FULL.keys())
+CI_INSTALL_SMOKE = {
+    f"Install Smoke Test ({distro})": (
+        "Assert root execution refusal in install.sh",
+        "Setup unprivileged user and run smoke tests",
+    )
+    for distro in ("archlinux", "fedora-44", "ubuntu-24.04")
+}
+CI_DOCS_SKIP_NAMES = ("rust", "install-smoke-test", *CI_FULL.keys(), *CI_INSTALL_SMOKE.keys())
 
 RELEASE_REQUIRED = {
     "metadata": ("Verify the release commit", "Test release metadata", "Check release metadata"),
@@ -104,6 +104,7 @@ def verify(
     event,
     route=None,
     notes_ok=None,
+    install_smoke="true",
     verified_commit=None,
 ):
     if not REPO_RE.fullmatch(repo or ""):
@@ -126,7 +127,10 @@ def verify(
             errors.append(f"Invalid CI route: {route!r}.")
         if notes_ok != "true":
             errors.append("Changelog check did not pass (notes-ok != true).")
-        required = {**CI_ALWAYS, **(CI_FULL if route == "full" else {})}
+        if install_smoke not in ("true", "false"):
+            errors.append(f"Invalid install_smoke flag: {install_smoke!r}.")
+        extra_full = {**CI_FULL, **(CI_INSTALL_SMOKE if install_smoke == "true" else {})}
+        required = {**CI_ALWAYS, **(extra_full if route == "full" else {})}
     elif mode == "release":
         if not SHA_RE.fullmatch(verified_commit or ""):
             raise ValueError("verified_commit must be 40-char lowercase hex.")
@@ -239,6 +243,7 @@ def main(argv=None):
         if name == "ci":
             p.add_argument("--route", required=True)
             p.add_argument("--notes-ok", required=True)
+            p.add_argument("--install-smoke", default="true")
         else:
             p.add_argument("--verified-commit", required=True)
     args = parser.parse_args(argv)
@@ -257,6 +262,7 @@ def main(argv=None):
             event=args.event,
             route=getattr(args, "route", None),
             notes_ok=getattr(args, "notes_ok", None),
+            install_smoke=getattr(args, "install_smoke", "true"),
             verified_commit=getattr(args, "verified_commit", None),
         )
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:

@@ -38,6 +38,13 @@ Programs find each other by `$SMARTCONNECT_<NAME>_BIN`, then the directory of th
 then `PATH` (the Noctalia plugin: its settings, then `PATH`). Never hard-code a home or build
 directory path in code, defaults or docs.
 
+## Testing & CI Discipline (Strict)
+
+- **Do not add useless tests.** Never add tautological tests (default path strings, getters, trivial constructors), mock-echo tests, duplicate permutations, or no-op assertions.
+- **Justify every new test.** Add a test only for a real bug regression, protocol/security invariant, or nontrivial state/branching logic not already covered.
+- **Keep unit tests fast and deterministic.** Reuse expensive test fixtures (like RSA certs via `OnceLock`), bind ephemeral port `0`, and replace fixed `sleep()` waits with bounded condition polls. Fix or delete flaky tests immediately.
+- **Keep slow multi-distro integration checks in the outer loop.** Full 3-distro container smoke tests and external doc link checks run nightly in `.github/workflows/outer-loop.yml`; PR CI uses comment-insensitive semantic selection and per-crate targeting.
+
 ## Reporting verification evidence
 
 When reporting CI or release results, cite the commit SHA(s) (both PR `head_sha` and merge

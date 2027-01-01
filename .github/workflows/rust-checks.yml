@@ -6,6 +6,12 @@ on:
       audit-only:
         type: boolean
         default: false
+      rust-packages:
+        type: string
+        default: "--workspace"
+      rust-hash:
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -19,21 +25,32 @@ jobs:
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      RUST_PACKAGES: ${{ inputs.rust-packages || '--workspace' }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check semantic pass cache
+        id: sempass
+        if: ${{ inputs.rust-hash != '' }}
+        uses: actions/cache@v5
+        with:
+          path: .ci-rust-sempass
+          key: lsc-rust-sempass-v1-${{ runner.arch }}-${{ inputs.rust-hash }}
       - name: Install build and test dependencies
+        if: steps.sempass.outputs.cache-hit != 'true'
         run: |
           pacman -Syu --noconfirm --needed \
             git base-devel rust pkgconf dbus gtk4 libadwaita \
             gstreamer gst-plugins-base gst-plugins-base-libs \
             gst-plugins-good gst-plugins-bad gst-plugins-bad-libs gst-libav libnice ffmpeg
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
       - name: Record Rust toolchain version
         id: toolchain
+        if: steps.sempass.outputs.cache-hit != 'true'
         run: echo "id=$(rustc -V | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
       - name: Restore Cargo downloads and build cache
         id: cargo-cache
+        if: steps.sempass.outputs.cache-hit != 'true'
         uses: actions/cache/restore@v5
         with:
           path: |
@@ -47,13 +64,41 @@ jobs:
           restore-keys: |
             arch-cargo-target-dbgline-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-
       - name: Check formatting
-        run: cargo fmt --all --check
+        env:
+          SEMPASS_HIT: ${{ steps.sempass.outputs.cache-hit }}
+        run: |
+          if [[ "$SEMPASS_HIT" == "true" ]]; then
+            echo "Semantic pass cache hit; skipping rustfmt."
+            exit 0
+          fi
+          cargo fmt --all --check
       - name: Run clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        env:
+          SEMPASS_HIT: ${{ steps.sempass.outputs.cache-hit }}
+        run: |
+          if [[ "$SEMPASS_HIT" == "true" ]]; then
+            echo "Semantic pass cache hit; skipping clippy."
+            exit 0
+          fi
+          # shellcheck disable=SC2086
+          cargo clippy $RUST_PACKAGES --all-targets --locked -- -D warnings
       - name: Run workspace tests
-        run: cargo test --workspace --locked
+        env:
+          SEMPASS_HIT: ${{ steps.sempass.outputs.cache-hit }}
+        run: |
+          if [[ "$SEMPASS_HIT" == "true" ]]; then
+            echo "Semantic pass cache hit; skipping tests."
+            exit 0
+          fi
+          # shellcheck disable=SC2086
+          cargo test $RUST_PACKAGES --locked --lib --bins --tests
+      - name: Record semantic pass marker
+        if: ${{ inputs.rust-hash != '' && steps.sempass.outputs.cache-hit != 'true' }}
+        run: |
+          mkdir -p .ci-rust-sempass
+          echo "passed" > .ci-rust-sempass/ok
       - name: Prune workspace artifacts before saving cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.sempass.outputs.cache-hit != 'true' && steps.cargo-cache.outputs.cache-hit != 'true'
         run: |
           rm -rf \
             target/debug/deps/*smartconnect* \
@@ -62,7 +107,7 @@ jobs:
             target/debug/deps/*handshake* \
             target/debug/.fingerprint/*handshake*
       - name: Save Cargo downloads and build cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.sempass.outputs.cache-hit != 'true' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
           path: |
@@ -79,9 +124,27 @@ jobs:
     timeout-minutes: 15
     container: archlinux:latest
     steps:
-      - run: pacman -Syu --noconfirm --needed git cargo-deny
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Check dependency-policy cache
+        id: deny-cache
+        uses: actions/cache@v5
+        with:
+          path: .ci-deny-sempass
+          key: lsc-deny-v1-${{ hashFiles('Cargo.lock', 'deny.toml') }}
+      - name: Install cargo-deny
+        if: steps.deny-cache.outputs.cache-hit != 'true'
+        run: pacman -Syu --noconfirm --needed git cargo-deny
       - name: Check advisories and licenses
-        run: cargo deny --locked check advisories licenses
+        env:
+          DENY_HIT: ${{ steps.deny-cache.outputs.cache-hit }}
+          AUDIT_ONLY: ${{ inputs.audit-only }}
+        run: |
+          if [[ "$DENY_HIT" == "true" && "$AUDIT_ONLY" != "true" ]]; then
+            echo "Cargo.lock + deny.toml unchanged since last pass; skipping."
+            exit 0
+          fi
+          cargo deny --locked check advisories licenses
+          mkdir -p .ci-deny-sempass
+          echo "passed" > .ci-deny-sempass/ok

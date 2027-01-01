@@ -40,8 +40,8 @@ def make_job(jid, name, steps, conclusion="success", status="completed", head=HE
     }
 
 
-def ci_full_jobs():
-    specs = {**proof.CI_ALWAYS, **proof.CI_FULL}
+def ci_full_jobs(install_smoke=True):
+    specs = {**proof.CI_ALWAYS, **proof.CI_FULL, **(proof.CI_INSTALL_SMOKE if install_smoke else {})}
     return [make_job(i + 1, name, steps) for i, (name, steps) in enumerate(specs.items())]
 
 
@@ -54,13 +54,13 @@ def pages(jobs, total=None):
 
 
 class VerifyProofTests(unittest.TestCase):
-    def check_ci(self, jobs, *, route="full", notes_ok="true", event="pull_request",
-                 context_sha=MERGE, run=None, expected_head_sha=HEAD):
+    def check_ci(self, jobs, *, route="full", notes_ok="true", install_smoke="true",
+                 event="pull_request", context_sha=MERGE, run=None, expected_head_sha=HEAD):
         return proof.verify(
             "ci", run or make_run(event=event), pages(jobs),
             repo=REPO, run_id=RUN_ID, run_attempt=ATTEMPT,
             expected_head_sha=expected_head_sha, context_sha=context_sha,
-            event=event, route=route, notes_ok=notes_ok,
+            event=event, route=route, notes_ok=notes_ok, install_smoke=install_smoke,
         )
 
     def check_release(self, jobs, *, event="push", verified_commit=HEAD, context_sha=HEAD, run=None):
@@ -81,6 +81,10 @@ class VerifyProofTests(unittest.TestCase):
         self.assertIn(f"https://github.com/{REPO}/actions/runs/{RUN_ID}/attempts/{ATTEMPT}", summary)
         self.assertNotIn("evil.example", summary)
         self.assertNotIn("SECRET_RAW_LOG", summary)
+
+    def test_ci_full_without_install_smoke_passes(self):
+        ok, _, errors = self.check_ci(ci_full_jobs(install_smoke=False), install_smoke="false")
+        self.assertTrue(ok, errors)
 
     def test_ci_docs_route_passes_with_missing_or_skipped_jobs(self):
         docs_jobs = [make_job(i + 1, name, steps) for i, (name, steps) in enumerate(proof.CI_ALWAYS.items())]
