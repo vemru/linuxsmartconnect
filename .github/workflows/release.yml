@@ -138,7 +138,7 @@ jobs:
           persist-credentials: false
       - name: Restore AppImage Cargo cache
         id: cargo-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/cache-appimage
           key: release-appimage-${{ runner.arch }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'packaging/appimage/build-in-container.sh') }}
@@ -162,7 +162,7 @@ jobs:
             "$cache/target/release/.fingerprint/"smartconnect*
       - name: Save AppImage Cargo cache
         if: steps.cargo-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.ref == 'refs/heads/master')
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/cache-appimage
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
@@ -197,7 +197,7 @@ jobs:
           persist-credentials: false
       - name: Restore Arch Cargo cache
         id: cargo-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/cache-arch
           key: release-arch-${{ runner.arch }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'packaging/arch/build-in-container.sh', 'packaging/arch/PKGBUILD') }}
@@ -226,7 +226,7 @@ jobs:
             "$cache/target/release/.fingerprint/"smartconnect*
       - name: Save Arch Cargo cache
         if: steps.cargo-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.ref == 'refs/heads/master')
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/cache-arch
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
@@ -284,7 +284,7 @@ jobs:
           persist-credentials: false
       - name: Restore Fedora Cargo cache
         id: cargo-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/cache-fedora
           key: release-fedora-${{ runner.arch }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'packaging/fedora/build-in-container.sh', 'packaging/fedora/smartconnect-linux.spec') }}
@@ -313,7 +313,7 @@ jobs:
             "$cache/target/release/.fingerprint/"smartconnect*
       - name: Save Fedora Cargo cache
         if: steps.cargo-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.ref == 'refs/heads/master')
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/cache-fedora
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
@@ -392,7 +392,7 @@ jobs:
           persist-credentials: false
       - name: Restore Debian Cargo cache
         id: cargo-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/cache-debian
           key: release-debian-${{ runner.arch }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'packaging/debian/build-in-container.sh') }}
@@ -421,7 +421,7 @@ jobs:
             "$cache/target/release/.fingerprint/"smartconnect*
       - name: Save Debian Cargo cache
         if: steps.cargo-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.ref == 'refs/heads/master')
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/cache-debian
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}

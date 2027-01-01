@@ -33,7 +33,7 @@ jobs:
       - name: Check semantic pass cache
         id: sempass
         if: ${{ inputs.rust-hash != '' }}
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: .ci-rust-sempass
           key: lsc-rust-sempass-v1-${{ runner.arch }}-${{ inputs.rust-hash }}
@@ -51,7 +51,7 @@ jobs:
       - name: Restore Cargo downloads and build cache
         id: cargo-cache
         if: steps.sempass.outputs.cache-hit != 'true'
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -108,7 +108,7 @@ jobs:
             target/debug/.fingerprint/*handshake*
       - name: Save Cargo downloads and build cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.sempass.outputs.cache-hit != 'true' && steps.cargo-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -129,7 +129,7 @@ jobs:
           persist-credentials: false
       - name: Check dependency-policy cache
         id: deny-cache
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: .ci-deny-sempass
           key: lsc-deny-v1-${{ hashFiles('Cargo.lock', 'deny.toml') }}
